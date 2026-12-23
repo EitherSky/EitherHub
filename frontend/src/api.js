@@ -1,0 +1,96 @@
+const rawBaseUrl = (import.meta.env.VITE_API_URL || '').trim() || 'http://localhost:5000';
+export const API_BASE_URL = rawBaseUrl.replace(/\/+$/, '');
+
+async function request(path, options = {}) {
+  const { headers = {}, ...rest } = options;
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const url = `${API_BASE_URL}${normalizedPath}`;
+
+  let response;
+  try {
+    response = await fetch(url, {
+      ...rest,
+      headers: {
+        'Content-Type': 'application/json',
+        ...headers,
+      },
+    });
+  } catch (networkErr) {
+    const err = new Error(`Unable to reach API at ${API_BASE_URL}. Please verify the server is running and CORS is configured.`);
+    err.cause = networkErr;
+    err.status = 0;
+    throw err;
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  const data = contentType.includes('application/json') ? await response.json().catch(() => null) : null;
+
+  if (!response.ok) {
+    const message = data?.error || `Request failed with status ${response.status}`;
+    const err = new Error(message);
+    err.status = response.status;
+    err.data = data;
+    throw err;
+  }
+
+  return data;
+}
+
+function adminHeaders(adminKey) {
+  return { 'x-admin-key': adminKey };
+}
+
+export const api = {
+  checkHealth: () => request('/api/health'),
+
+  getStats: () => request('/api/stats'),
+
+  incrementFollow: () =>
+    request('/api/stats/follow', {
+      method: 'POST',
+    }),
+
+  updateVouch: (adminKey, payload = {}) =>
+    request('/api/stats/vouch', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
+
+  verifyAdminKey: (adminKey) =>
+    request('/api/admin/verify', {
+      headers: adminHeaders(adminKey),
+    }),
+
+  getRates: () => request('/api/exchange/rates'),
+
+  updateRates: (adminKey, rates) =>
+    request('/api/exchange/rates', {
+      method: 'PUT',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(rates),
+    }),
+
+  getTrades: ({ limit = 50, type } = {}) => {
+    const params = new URLSearchParams();
+    if (limit) params.set('limit', String(limit));
+    if (type && type !== 'ALL') params.set('type', type);
+    const qs = params.toString();
+    return request(`/api/exchange/trades${qs ? `?${qs}` : ''}`);
+  },
+
+  createTrade: (adminKey, trade) =>
+    request('/api/exchange/trades', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(trade),
+    }),
+
+  deleteTrade: (adminKey, id) =>
+    request(`/api/exchange/trades/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: adminHeaders(adminKey),
+    }),
+};
+
+export default api;
