@@ -8,6 +8,12 @@ const udhaarSchema = new mongoose.Schema(
       trim: true,
       maxlength: 120,
     },
+    type: {
+      type: String,
+      enum: ['lena', 'dena'],
+      default: 'lena',
+      index: true,
+    },
     expression: {
       type: String,
       default: '',

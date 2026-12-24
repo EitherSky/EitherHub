@@ -25,6 +25,28 @@ function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function normalizeType(rawType, defaultType = 'lena') {
+  if (rawType === undefined || rawType === null || rawType === '') {
+    return { valid: true, value: defaultType };
+  }
+  if (typeof rawType !== 'string') {
+    return { valid: false, error: 'type must be either "lena" or "dena".' };
+  }
+  const normalized = rawType.trim().toLowerCase();
+  if (normalized !== 'lena' && normalized !== 'dena') {
+    return { valid: false, error: 'type must be either "lena" or "dena".' };
+  }
+  return { valid: true, value: normalized };
+}
+
+function serializeEntry(entry) {
+  if (!entry) return entry;
+  return {
+    ...entry,
+    type: entry.type === 'dena' ? 'dena' : 'lena',
+  };
+}
+
 // Safe sequential parser for +/- expressions (no eval, no new Function)
 function parseExpression(raw) {
   if (raw === undefined || raw === null) {
@@ -143,41 +165,58 @@ function normalizeAppend(rawAppend) {
   return { valid: true, term: `${match[1]}${match[2]}` };
 }
 
-function computeGrandTotal(entries) {
-  let sum = 0;
+function computeTotals(entries) {
+  let totalLena = 0;
+  let totalDena = 0;
+
   for (const entry of entries) {
-    sum += Number(entry.total) || 0;
+    const val = Number(entry.total) || 0;
+    if (entry.type === 'dena') {
+      totalDena += val;
+    } else {
+      totalLena += val;
+    }
   }
-  return roundCurrency(sum);
+
+  const roundedLena = roundCurrency(totalLena);
+  const roundedDena = roundCurrency(totalDena);
+  return {
+    totalLena: roundedLena,
+    totalDena: roundedDena,
+    netBalance: roundCurrency(roundedLena - roundedDena),
+  };
 }
 
 async function fetchEntriesAndTotals() {
-  const entries = await Udhaar.find().sort({ updatedAt: -1 }).lean();
+  const rawEntries = await Udhaar.find().sort({ updatedAt: -1 }).lean();
+  const entries = rawEntries.map(serializeEntry);
+  const totals = computeTotals(entries);
   return {
     entries,
-    grandTotal: computeGrandTotal(entries),
+    ...totals,
     count: entries.length,
   };
 }
 
-async function saveParsedEntry({ name, expression, total }, upsert) {
+async function saveParsedEntry({ name, type, expression, total }, upsert) {
   const now = new Date();
   if (upsert) {
     const existing = await Udhaar.findOneAndUpdate(
-      { name: new RegExp(`^${escapeRegex(name)}$`, 'i') },
-      { $set: { name, expression, total, updatedAt: now } },
+      { name: new RegExp(`^${escapeRegex(name)}$`, 'i'), type },
+      { $set: { name, type, expression, total, updatedAt: now } },
       { new: true, runValidators: true }
     ).lean();
-    if (existing) return existing;
+    if (existing) return serializeEntry(existing);
   }
 
   const created = await Udhaar.create({
     name,
+    type,
     expression,
     total,
     updatedAt: now,
   });
-  return created.toObject();
+  return serializeEntry(created.toObject());
 }
 
 // GET /api/udhaar (admin-only)
@@ -190,11 +229,16 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-// POST /api/udhaar (admin-only) — supports { raw } (single or multi-line) or { name, expression }
+// POST /api/udhaar (admin-only) — supports { raw, type } (single or multi-line) or { name, expression, type }
 router.post('/', async (req, res, next) => {
   try {
     const body = req.body || {};
     const upsert = Boolean(body.upsert || body.updateExisting);
+    const typeCheck = normalizeType(body.type, 'lena');
+    if (!typeCheck.valid) {
+      return res.status(400).json({ error: typeCheck.error });
+    }
+    const entryType = typeCheck.value;
     const itemsToSave = [];
 
     if (body.raw !== undefined) {
@@ -220,7 +264,7 @@ router.post('/', async (req, res, next) => {
             error: lines.length > 1 ? `Line ${i + 1}: ${parsedLine.error}` : parsedLine.error,
           });
         }
-        itemsToSave.push(parsedLine);
+        itemsToSave.push({ ...parsedLine, type: entryType });
       }
     } else {
       const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -234,6 +278,7 @@ router.post('/', async (req, res, next) => {
       }
       itemsToSave.push({
         name,
+        type: entryType,
         expression: parsed.expression,
         total: parsed.total,
       });
@@ -245,11 +290,13 @@ router.post('/', async (req, res, next) => {
       savedEntries.push(saved);
     }
 
-    const { grandTotal, count } = await fetchEntriesAndTotals();
+    const { totalLena, totalDena, netBalance, count } = await fetchEntriesAndTotals();
     return res.status(201).json({
       entry: savedEntries[0],
       entries: savedEntries,
-      grandTotal,
+      totalLena,
+      totalDena,
+      netBalance,
       count,
     });
   } catch (err) {
@@ -279,6 +326,14 @@ router.patch('/:id', async (req, res, next) => {
         return res.status(400).json({ error: 'name must be a non-empty string (max 120 characters).' });
       }
       updates.name = name;
+    }
+
+    if (body.type !== undefined) {
+      const typeCheck = normalizeType(body.type);
+      if (!typeCheck.valid || body.type === '' || body.type === null) {
+        return res.status(400).json({ error: 'type must be either "lena" or "dena".' });
+      }
+      updates.type = typeCheck.value;
     }
 
     if (body.expression !== undefined || body.append !== undefined) {
@@ -313,7 +368,7 @@ router.patch('/:id', async (req, res, next) => {
     }
 
     if (Object.keys(updates).length === 0) {
-      return res.status(400).json({ error: 'Provide name, expression, or append to update.' });
+      return res.status(400).json({ error: 'Provide name, type, expression, or append to update.' });
     }
 
     updates.updatedAt = new Date();
@@ -324,10 +379,12 @@ router.patch('/:id', async (req, res, next) => {
       { new: true, runValidators: true }
     ).lean();
 
-    const { grandTotal, count } = await fetchEntriesAndTotals();
+    const { totalLena, totalDena, netBalance, count } = await fetchEntriesAndTotals();
     return res.json({
-      entry: updated,
-      grandTotal,
+      entry: serializeEntry(updated),
+      totalLena,
+      totalDena,
+      netBalance,
       count,
     });
   } catch (err) {
@@ -348,11 +405,13 @@ router.delete('/:id', async (req, res, next) => {
       return res.status(404).json({ error: 'Udhaar entry not found.' });
     }
 
-    const { grandTotal, count } = await fetchEntriesAndTotals();
+    const { totalLena, totalDena, netBalance, count } = await fetchEntriesAndTotals();
     return res.json({
       deleted: true,
       id: deleted._id,
-      grandTotal,
+      totalLena,
+      totalDena,
+      netBalance,
       count,
     });
   } catch (err) {

@@ -17,6 +17,12 @@ const SPACE_BETWEEN_DIGITS_REGEX = /\d\s+\d/;
 const TOKEN_REGEX = /([+-]?)(\d+(?:\.\d+)?|\.\d+)/y;
 const RAW_LINE_REGEX = /^([^\d+-]+?)(?:\s*[:=]\s*|\s+)([+-]?\s*(?:\d|\.\d)[0-9+\-.\s]*)$/;
 
+const FILTER_TABS = [
+  { id: 'all', label: 'All' },
+  { id: 'lena', label: 'Lena' },
+  { id: 'dena', label: 'Dena' },
+];
+
 function roundCurrency(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return 0;
@@ -104,7 +110,7 @@ function parseRawPaste(rawText) {
         lineNumber: idx + 1,
         valid: false,
         raw: line,
-        error: 'Use format: Name 720+335-400',
+        error: 'Use format: Name 500+200-100',
       };
     }
 
@@ -144,12 +150,23 @@ function formatInr(value) {
   return num < 0 ? `-₹${formatted}` : `₹${formatted}`;
 }
 
+function typeLabel(type) {
+  return type === 'dena' ? 'Dena' : 'Lena';
+}
+
+function typeBadgeClass(type) {
+  return type === 'dena'
+    ? 'border-danger/35 bg-danger/10 text-danger-light'
+    : 'border-success/30 bg-success/10 text-success-light';
+}
+
 const UdhaarRow = memo(function UdhaarRow({
   entry,
   busy,
   onSaveEntry,
   onDeleteEntry,
 }) {
+  const entryType = entry.type === 'dena' ? 'dena' : 'lena';
   const [exprDraft, setExprDraft] = useState(entry.expression || '');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -167,13 +184,29 @@ const UdhaarRow = memo(function UdhaarRow({
     onSaveEntry(entry._id, { expression: exprDraft.trim() });
   }
 
+  function handleToggleType() {
+    const nextType = entryType === 'lena' ? 'dena' : 'lena';
+    onSaveEntry(entry._id, { type: nextType });
+  }
+
   return (
     <form onSubmit={handleSave} className="surface-panel p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        {/* Name + Inline Editable Expression */}
+        {/* Name + Type Pill + Inline Editable Expression */}
         <div className="min-w-0 flex-1 space-y-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="truncate text-sm font-semibold text-ink">{entry.name}</span>
+            <button
+              type="button"
+              onClick={handleToggleType}
+              disabled={busy}
+              title={`Switch to ${entryType === 'lena' ? 'Dena' : 'Lena'}`}
+              className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide transition-colors hover:opacity-80 disabled:opacity-50 ${typeBadgeClass(
+                entryType
+              )}`}
+            >
+              {typeLabel(entryType)}
+            </button>
             {isDirty && (
               <span className="rounded border border-line bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-ink">
                 Unsaved
@@ -189,7 +222,7 @@ const UdhaarRow = memo(function UdhaarRow({
               maxLength={5000}
               value={exprDraft}
               onChange={(e) => setExprDraft(e.target.value)}
-              placeholder="720+335-400"
+              placeholder="500+200-100"
               aria-label={`Expression for ${entry.name}`}
               className={`field-input tabular-nums-mono py-2 text-xs sm:text-sm ${
                 !preview.valid && !preview.partial ? 'border-danger focus:border-danger' : ''
@@ -209,7 +242,7 @@ const UdhaarRow = memo(function UdhaarRow({
             </span>
             <span
               className={`tabular-nums-mono block text-base font-bold sm:text-lg ${
-                displayTotal < 0 ? 'text-success-light' : 'text-ink'
+                entryType === 'dena' ? 'text-danger-light' : 'text-success-light'
               }`}
             >
               {formatInr(displayTotal)}
@@ -281,16 +314,18 @@ export default function Udhaar() {
   }, [adminKey]);
 
   const [entries, setEntries] = useState([]);
-  const [grandTotal, setGrandTotal] = useState(0);
+  const [totals, setTotals] = useState({ totalLena: 0, totalDena: 0, netBalance: 0 });
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
-  // Single quick-paste box
+  // Quick-paste box + type toggle
+  const [pasteType, setPasteType] = useState('lena');
   const [pasteInput, setPasteInput] = useState('');
   const [savingPaste, setSavingPaste] = useState(false);
 
-  // Search
+  // Filter & search
+  const [filterType, setFilterType] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [busyId, setBusyId] = useState('');
 
@@ -299,6 +334,14 @@ export default function Udhaar() {
     () => parsedLines.some((item) => !item.valid),
     [parsedLines]
   );
+
+  function applyTotals(data) {
+    setTotals({
+      totalLena: Number.isFinite(Number(data?.totalLena)) ? Number(data.totalLena) : 0,
+      totalDena: Number.isFinite(Number(data?.totalDena)) ? Number(data.totalDena) : 0,
+      netBalance: Number.isFinite(Number(data?.netBalance)) ? Number(data.netBalance) : 0,
+    });
+  }
 
   function flashNotice(message) {
     setNotice(message);
@@ -311,7 +354,7 @@ export default function Udhaar() {
     setIsAuthenticated(false);
     setKeyInput('');
     setEntries([]);
-    setGrandTotal(0);
+    setTotals({ totalLena: 0, totalDena: 0, netBalance: 0 });
     setPasteInput('');
     setNotice('');
     if (message) setError(message);
@@ -337,7 +380,7 @@ export default function Udhaar() {
       try {
         const data = await api.getUdhaar(key);
         setEntries(Array.isArray(data?.entries) ? data.entries : []);
-        setGrandTotal(Number.isFinite(Number(data?.grandTotal)) ? Number(data.grandTotal) : 0);
+        applyTotals(data);
       } catch (err) {
         if (!handleUnauthorized(err)) {
           setError(err.message);
@@ -416,21 +459,22 @@ export default function Udhaar() {
     setSavingPaste(true);
     setError('');
     try {
-      const data = await api.createUdhaar(adminKeyRef.current, { raw: pasteInput });
+      const data = await api.createUdhaar(adminKeyRef.current, {
+        raw: pasteInput,
+        type: pasteType,
+      });
       const savedList = Array.isArray(data?.entries)
         ? data.entries
         : data?.entry
         ? [data.entry]
         : [];
-      setEntries((prev) => [...savedList.reverse(), ...prev]);
-      if (Number.isFinite(Number(data?.grandTotal))) {
-        setGrandTotal(Number(data.grandTotal));
-      }
+      setEntries((prev) => [...[...savedList].reverse(), ...prev]);
+      applyTotals(data);
       setPasteInput('');
       flashNotice(
         savedList.length === 1
-          ? `Saved ${savedList[0].name} → ${formatInr(savedList[0].total)}.`
-          : `Saved ${savedList.length} entries.`
+          ? `Saved ${savedList[0].name} → ${formatInr(savedList[0].total)} [${typeLabel(savedList[0].type)}].`
+          : `Saved ${savedList.length} ${typeLabel(pasteType)} entries.`
       );
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
@@ -451,10 +495,10 @@ export default function Udhaar() {
             (a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)
           );
         });
-        if (Number.isFinite(Number(data?.grandTotal))) {
-          setGrandTotal(Number(data.grandTotal));
-        }
-        flashNotice(`Saved ${data.entry.name} → ${formatInr(data.entry.total)}.`);
+        applyTotals(data);
+        flashNotice(
+          `Saved ${data.entry.name} → ${formatInr(data.entry.total)} [${typeLabel(data.entry.type)}].`
+        );
       } catch (err) {
         if (!handleUnauthorized(err)) setError(err.message);
       } finally {
@@ -471,9 +515,7 @@ export default function Udhaar() {
       try {
         const data = await api.deleteUdhaar(adminKeyRef.current, id);
         setEntries((prev) => prev.filter((item) => item._id !== id));
-        if (Number.isFinite(Number(data?.grandTotal))) {
-          setGrandTotal(Number(data.grandTotal));
-        }
+        applyTotals(data);
         flashNotice('Entry deleted.');
       } catch (err) {
         if (!handleUnauthorized(err)) setError(err.message);
@@ -484,11 +526,25 @@ export default function Udhaar() {
     [handleUnauthorized]
   );
 
+  const counts = useMemo(() => {
+    let lena = 0;
+    let dena = 0;
+    for (const entry of entries) {
+      if (entry.type === 'dena') dena += 1;
+      else lena += 1;
+    }
+    return { all: entries.length, lena, dena };
+  }, [entries]);
+
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter((entry) => String(entry.name || '').toLowerCase().includes(q));
-  }, [entries, searchQuery]);
+    return entries.filter((entry) => {
+      const entryType = entry.type === 'dena' ? 'dena' : 'lena';
+      if (filterType !== 'all' && entryType !== filterType) return false;
+      if (!q) return true;
+      return String(entry.name || '').toLowerCase().includes(q);
+    });
+  }, [entries, filterType, searchQuery]);
 
   if (!isAuthenticated) {
     return (
@@ -503,7 +559,7 @@ export default function Udhaar() {
             <code className="rounded border border-line bg-elevated px-1.5 py-0.5 text-xs text-ink">
               ADMIN_KEY
             </code>{' '}
-            to view and edit udhaar entries.
+            to view and edit Lena / Dena entries.
           </p>
 
           {error && (
@@ -577,33 +633,91 @@ export default function Udhaar() {
         </div>
       )}
 
-      {/* Top Grand Total Card */}
-      <section className="surface-panel flex items-center justify-between gap-4 p-5" aria-label="Grand total">
-        <div>
-          <span className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">
-            Grand Total
-          </span>
-          <p className="tabular-nums-mono mt-1 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-            {loading && entries.length === 0 ? '…' : formatInr(grandTotal)}
+      {/* Top 3-Card Summary Row */}
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Udhaar summary">
+        <div className="surface-panel p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium uppercase tracking-wider text-ink-muted">
+              Lena (To Receive)
+            </span>
+            <span className="tabular-nums-mono rounded border border-success/30 bg-success/10 px-1.5 py-0.5 text-[10px] font-semibold text-success-light">
+              {counts.lena}
+            </span>
+          </div>
+          <p className="tabular-nums-mono mt-2 text-2xl font-bold text-success-light">
+            {loading && entries.length === 0 ? '…' : formatInr(totals.totalLena)}
           </p>
         </div>
-        <div className="surface-subtle shrink-0 px-3.5 py-2 text-right">
-          <span className="block text-[10px] font-medium uppercase tracking-wider text-ink-muted">
-            People
-          </span>
-          <span className="tabular-nums-mono block text-xl font-bold text-ink">
-            {entries.length}
-          </span>
+
+        <div className="surface-panel p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium uppercase tracking-wider text-ink-muted">
+              Dena (To Pay)
+            </span>
+            <span className="tabular-nums-mono rounded border border-danger/35 bg-danger/10 px-1.5 py-0.5 text-[10px] font-semibold text-danger-light">
+              {counts.dena}
+            </span>
+          </div>
+          <p className="tabular-nums-mono mt-2 text-2xl font-bold text-danger-light">
+            {loading && entries.length === 0 ? '…' : formatInr(totals.totalDena)}
+          </p>
+        </div>
+
+        <div className="surface-panel p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium uppercase tracking-wider text-ink-muted">
+              Net Balance
+            </span>
+            <span className="text-[11px] text-ink-muted">Lena − Dena</span>
+          </div>
+          <p
+            className={`tabular-nums-mono mt-2 text-2xl font-bold ${
+              totals.netBalance > 0
+                ? 'text-success-light'
+                : totals.netBalance < 0
+                ? 'text-danger-light'
+                : 'text-ink'
+            }`}
+          >
+            {loading && entries.length === 0 ? '…' : formatInr(totals.netBalance)}
+          </p>
         </div>
       </section>
 
-      {/* Single Quick-Paste Box */}
+      {/* Single Quick-Paste Box with Lena/Dena Toggle */}
       <section className="surface-panel p-5">
         <form onSubmit={handleSavePaste} className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="udhaar-paste-box" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-              Quick Paste Box
-            </label>
+          {/* 2-Button Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-grid grid-cols-2 gap-1 rounded-lg border border-line bg-canvas p-1">
+              <button
+                id="udhaar-type-lena"
+                type="button"
+                onClick={() => setPasteType('lena')}
+                className={`inline-flex items-center justify-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                  pasteType === 'lena'
+                    ? 'bg-accent text-canvas'
+                    : 'text-ink-muted hover:bg-elevated hover:text-ink'
+                }`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                <span>Lena (Diya)</span>
+              </button>
+              <button
+                id="udhaar-type-dena"
+                type="button"
+                onClick={() => setPasteType('dena')}
+                className={`inline-flex items-center justify-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                  pasteType === 'dena'
+                    ? 'bg-accent text-canvas'
+                    : 'text-ink-muted hover:bg-elevated hover:text-ink'
+                }`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-danger" />
+                <span>Dena (Liya)</span>
+              </button>
+            </div>
+
             <span className="text-[11px] text-ink-muted">
               One person per line · Paste multiple lines at once
             </span>
@@ -619,7 +733,8 @@ export default function Udhaar() {
                 handleSavePaste(e);
               }
             }}
-            placeholder="Siba 720+335+15-400..."
+            placeholder={pasteType === 'lena' ? 'Siba 720+335+15-400...' : 'Rahul 500+200-100...'}
+            aria-label="Quick paste box"
             className="field-input tabular-nums-mono resize-y py-3 text-sm leading-relaxed"
           />
 
@@ -633,16 +748,25 @@ export default function Udhaar() {
                 >
                   {item.valid ? (
                     <>
-                      <span className="font-medium text-ink">
-                        {item.name} <span className="text-ink-muted">→</span>{' '}
-                        <span
-                          className={`tabular-nums-mono font-bold ${
-                            item.total < 0 ? 'text-success-light' : 'text-ink'
-                          }`}
-                        >
-                          {formatInr(item.total)}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-ink">
+                          {item.name} <span className="text-ink-muted">→</span>{' '}
+                          <span
+                            className={`tabular-nums-mono font-bold ${
+                              pasteType === 'dena' ? 'text-danger-light' : 'text-success-light'
+                            }`}
+                          >
+                            {formatInr(item.total)}
+                          </span>
                         </span>
-                      </span>
+                        <span
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${typeBadgeClass(
+                            pasteType
+                          )}`}
+                        >
+                          {typeLabel(pasteType)}
+                        </span>
+                      </div>
                       <span className="tabular-nums-mono truncate text-[11px] text-ink-muted">
                         {item.expression.replace(/\s+/g, '')}
                       </span>
@@ -671,20 +795,38 @@ export default function Udhaar() {
                 {savingPaste
                   ? 'Saving…'
                   : parsedLines.length > 1
-                  ? `Add / Save (${parsedLines.length})`
-                  : 'Add / Save'}
+                  ? `Add ${typeLabel(pasteType)} (${parsedLines.length})`
+                  : `Add ${typeLabel(pasteType)}`}
               </span>
             </button>
           </div>
         </form>
       </section>
 
-      {/* Saved Entries List */}
+      {/* Filter Tabs, Search & Entries List */}
       <section className="space-y-3">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-            Saved Entries ({filteredEntries.length})
-          </h2>
+          <div className="inline-flex items-center gap-1 self-start rounded-lg border border-line bg-surface p-1">
+            {FILTER_TABS.map(({ id, label }) => {
+              const active = filterType === id;
+              return (
+                <button
+                  key={id}
+                  id={`udhaar-filter-${id}`}
+                  type="button"
+                  onClick={() => setFilterType(id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-accent text-canvas'
+                      : 'text-ink-muted hover:bg-elevated hover:text-ink'
+                  }`}
+                >
+                  {label} <span className="tabular-nums-mono opacity-75">({counts[id]})</span>
+                </button>
+              );
+            })}
+          </div>
+
           {entries.length > 0 && (
             <div className="relative sm:w-56">
               <Search
@@ -710,7 +852,7 @@ export default function Udhaar() {
         ) : filteredEntries.length === 0 ? (
           <div className="surface-panel px-5 py-8 text-center text-sm text-ink-muted">
             {entries.length === 0
-              ? 'No entries yet. Paste a line like "Siba 720+335-400" above.'
+              ? 'No entries yet. Paste a line like "Rahul 500+200-100" above.'
               : 'No matching entries.'}
           </div>
         ) : (
