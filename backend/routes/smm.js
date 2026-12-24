@@ -304,6 +304,118 @@ async function getCachedBaseServices() {
   return inFlightServices;
 }
 
+const DEFAULT_FEATURED_RATES = Array.isArray(Settings.DEFAULT_FEATURED_SMM_RATES)
+  ? Settings.DEFAULT_FEATURED_SMM_RATES
+  : [
+      { key: 'followers', label: 'Instagram Followers', rate: 57 },
+      { key: 'comments', label: 'Instagram Comments', rate: 62 },
+      { key: 'likes', label: 'Instagram Likes', rate: 58 },
+      { key: 'reach', label: 'Instagram Reach', rate: 11 },
+      { key: 'views', label: 'Instagram Views', rate: 4 },
+      { key: 'reposts', label: 'Instagram Reposts', rate: 53 },
+      { key: 'shares', label: 'Instagram Shares', rate: 3 },
+    ];
+
+function cloneDefaultFeaturedRates() {
+  return DEFAULT_FEATURED_RATES.map((item) => ({ ...item }));
+}
+
+function serializeFeaturedRates(settings) {
+  const rawList = settings?.featuredSmmRates;
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return cloneDefaultFeaturedRates();
+  }
+
+  const normalized = [];
+  for (const item of rawList) {
+    const key = typeof item?.key === 'string' ? item.key.trim() : '';
+    const label = typeof item?.label === 'string' ? item.label.trim() : '';
+    const rate = toFiniteNumber(item?.rate);
+    if (key && label && rate !== null && rate >= 0) {
+      normalized.push({ key, label, rate: Number(rate.toFixed(4)) });
+    }
+  }
+
+  return normalized.length > 0 ? normalized : cloneDefaultFeaturedRates();
+}
+
+// GET /api/smm/featured-rates (public, MongoDB-backed with default fallback)
+router.get('/featured-rates', async (req, res) => {
+  if (mongoose.connection.readyState !== 1) {
+    return res.json({ rates: cloneDefaultFeaturedRates(), fallback: true, updatedAt: null });
+  }
+  try {
+    const settings = await Settings.getSingleton();
+    return res.json({
+      rates: serializeFeaturedRates(settings),
+      updatedAt: settings?.updatedAt || null,
+    });
+  } catch (err) {
+    console.warn('[SMM Featured Rates] Failed to load from DB, using defaults:', err.message);
+    return res.json({ rates: cloneDefaultFeaturedRates(), fallback: true, updatedAt: null });
+  }
+});
+
+// PUT /api/smm/featured-rates (admin-only, MongoDB-backed)
+router.put('/featured-rates', adminAuth, requireDatabase, async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    if (!Array.isArray(body.rates) || body.rates.length === 0) {
+      return res.status(400).json({ error: 'rates must be a non-empty array of { key, label, rate } items.' });
+    }
+    if (body.rates.length > 50) {
+      return res.status(400).json({ error: 'A maximum of 50 featured rates is supported.' });
+    }
+
+    const seenKeys = new Set();
+    const cleaned = [];
+    for (const item of body.rates) {
+      const key = typeof item?.key === 'string' ? item.key.trim() : '';
+      const label = typeof item?.label === 'string' ? item.label.trim() : '';
+      const rate = toFiniteNumber(item?.rate);
+
+      if (!key || !/^[a-zA-Z0-9_-]{1,40}$/.test(key)) {
+        return res.status(400).json({ error: `Invalid featured rate key "${key}".` });
+      }
+      if (seenKeys.has(key)) {
+        return res.status(400).json({ error: `Duplicate featured rate key "${key}".` });
+      }
+      if (!label || label.length > 80) {
+        return res.status(400).json({ error: `Invalid label for featured rate "${key}".` });
+      }
+      if (rate === null || rate < 0) {
+        return res.status(400).json({ error: `Rate for "${label}" must be a non-negative number.` });
+      }
+
+      seenKeys.add(key);
+      cleaned.push({
+        key,
+        label,
+        rate: Number(rate.toFixed(4)),
+      });
+    }
+
+    const settings = await Settings.findOneAndUpdate(
+      { key: 'global' },
+      {
+        $set: {
+          featuredSmmRates: cleaned,
+          updatedAt: new Date(),
+        },
+        $setOnInsert: { key: 'global' },
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true, runValidators: true }
+    );
+
+    return res.json({
+      rates: serializeFeaturedRates(settings),
+      updatedAt: settings.updatedAt,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // GET /api/smm/pricing (admin-only, MongoDB-backed)
 router.get('/pricing', adminAuth, requireDatabase, async (req, res, next) => {
   try {

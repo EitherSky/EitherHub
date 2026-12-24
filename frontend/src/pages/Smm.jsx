@@ -16,15 +16,21 @@ import { useDataCache } from '../context/DataCacheContext.jsx';
 const PAGE_SIZE = 25;
 const SEARCH_DEBOUNCE_MS = 250;
 
-const FEATURED_IG_RATES = [
-  { label: 'Instagram Followers', keyword: 'followers', rate: 57 },
-  { label: 'Instagram Comments', keyword: 'comments', rate: 62 },
-  { label: 'Instagram Likes', keyword: 'likes', rate: 58 },
-  { label: 'Instagram Reach', keyword: 'reach', rate: 11 },
-  { label: 'Instagram Views', keyword: 'views', rate: 4 },
-  { label: 'Instagram Reposts', keyword: 'reposts', rate: 53 },
-  { label: 'Instagram Shares', keyword: 'shares', rate: 3 },
+const DEFAULT_FEATURED_RATES = [
+  { key: 'followers', label: 'Instagram Followers', rate: 57 },
+  { key: 'comments', label: 'Instagram Comments', rate: 62 },
+  { key: 'likes', label: 'Instagram Likes', rate: 58 },
+  { key: 'reach', label: 'Instagram Reach', rate: 11 },
+  { key: 'views', label: 'Instagram Views', rate: 4 },
+  { key: 'reposts', label: 'Instagram Reposts', rate: 53 },
+  { key: 'shares', label: 'Instagram Shares', rate: 3 },
 ];
+
+function formatFeaturedRate(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return String(value ?? '—');
+  return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(4)));
+}
 
 const FeaturedRateCard = memo(function FeaturedRateCard({ item, isActive, onSelect }) {
   return (
@@ -39,7 +45,7 @@ const FeaturedRateCard = memo(function FeaturedRateCard({ item, isActive, onSele
     >
       <span className="truncate text-xs font-medium text-ink">{item.label}</span>
       <span className="tabular-nums-mono shrink-0 text-sm font-bold text-ink">
-        ₹{item.rate}
+        ₹{formatFeaturedRate(item.rate)}
         <span className="ml-0.5 text-[10px] font-normal text-ink-muted">/1K</span>
       </span>
     </button>
@@ -132,6 +138,9 @@ export default function Smm() {
   const [cachedAt, setCachedAt] = useState(() => initialCache?.cachedAt || '');
   const [loadingServices, setLoadingServices] = useState(() => !cache.getSmmServices());
   const [servicesError, setServicesError] = useState('');
+  const [featuredRates, setFeaturedRates] = useState(
+    () => cache.getSmmFeaturedRates(true) || DEFAULT_FEATURED_RATES
+  );
 
   // Filtering & pagination
   const [categoryFilter, setCategoryFilter] = useState('ALL');
@@ -164,6 +173,29 @@ export default function Smm() {
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [searchInput]);
+
+  const loadFeaturedRates = useCallback(
+    async (force = false) => {
+      if (!force) {
+        const cached = cache.getSmmFeaturedRates();
+        if (cached && cached.length > 0) {
+          setFeaturedRates(cached);
+          return;
+        }
+      }
+
+      try {
+        const data = await api.getSmmFeaturedRates();
+        if (Array.isArray(data?.rates) && data.rates.length > 0) {
+          cache.setSmmFeaturedRates(data.rates);
+          setFeaturedRates(data.rates);
+        }
+      } catch {
+        // Keep cached or default featured rates quietly if endpoint is unreachable
+      }
+    },
+    [cache]
+  );
 
   const loadServices = useCallback(
     async (force = false) => {
@@ -205,7 +237,8 @@ export default function Smm() {
 
   useEffect(() => {
     loadServices(false);
-  }, [loadServices]);
+    loadFeaturedRates(false);
+  }, [loadServices, loadFeaturedRates]);
 
   const categories = useMemo(() => {
     const set = new Set();
@@ -275,12 +308,13 @@ export default function Smm() {
 
   const handleSelectFeaturedRate = useCallback(
     (item) => {
-      const lowerLabel = item.label.toLowerCase();
-      setActiveFeatured(item.label);
+      const lowerLabel = String(item.label || '').toLowerCase();
+      const keyword = String(item.key || lowerLabel.split(/\s+/).pop() || '').toLowerCase();
+      setActiveFeatured(item.key || item.label);
 
       const matchedCategory = categories.find((cat) => {
         const lower = cat.toLowerCase();
-        return lower.includes('instagram') && lower.includes(item.keyword);
+        return lower.includes('instagram') && keyword && lower.includes(keyword);
       });
 
       if (matchedCategory) {
@@ -301,7 +335,8 @@ export default function Smm() {
           const cat = String(s.category || '').toLowerCase();
           return (
             (name.includes('instagram') || cat.includes('instagram')) &&
-            (name.includes(item.keyword) || cat.includes(item.keyword))
+            keyword &&
+            (name.includes(keyword) || cat.includes(keyword))
           );
         }) || services.find((s) => String(s.name || '').toLowerCase().includes(lowerLabel));
 
@@ -425,7 +460,10 @@ export default function Smm() {
           )}
           <button
             type="button"
-            onClick={() => loadServices(true)}
+            onClick={() => {
+              loadServices(true);
+              loadFeaturedRates(true);
+            }}
             disabled={loadingServices}
             className="btn-secondary"
           >
@@ -452,11 +490,11 @@ export default function Smm() {
           </span>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {FEATURED_IG_RATES.map((item) => (
+          {featuredRates.map((item) => (
             <FeaturedRateCard
-              key={item.label}
+              key={item.key || item.label}
               item={item}
-              isActive={activeFeatured === item.label}
+              isActive={activeFeatured === (item.key || item.label)}
               onSelect={handleSelectFeaturedRate}
             />
           ))}

@@ -1,5 +1,38 @@
 const mongoose = require('mongoose');
 
+const DEFAULT_FEATURED_SMM_RATES = [
+  { key: 'followers', label: 'Instagram Followers', rate: 57 },
+  { key: 'comments', label: 'Instagram Comments', rate: 62 },
+  { key: 'likes', label: 'Instagram Likes', rate: 58 },
+  { key: 'reach', label: 'Instagram Reach', rate: 11 },
+  { key: 'views', label: 'Instagram Views', rate: 4 },
+  { key: 'reposts', label: 'Instagram Reposts', rate: 53 },
+  { key: 'shares', label: 'Instagram Shares', rate: 3 },
+];
+
+const featuredRateSchema = new mongoose.Schema(
+  {
+    key: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    label: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    rate: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+  },
+  {
+    _id: false,
+  }
+);
+
 const settingsSchema = new mongoose.Schema(
   {
     key: {
@@ -50,6 +83,10 @@ const settingsSchema = new mongoose.Schema(
       of: Number,
       default: () => ({}),
     },
+    featuredSmmRates: {
+      type: [featuredRateSchema],
+      default: () => DEFAULT_FEATURED_SMM_RATES.map((item) => ({ ...item })),
+    },
     updatedAt: {
       type: Date,
       default: Date.now,
@@ -59,6 +96,8 @@ const settingsSchema = new mongoose.Schema(
     versionKey: false,
   }
 );
+
+settingsSchema.statics.DEFAULT_FEATURED_SMM_RATES = DEFAULT_FEATURED_SMM_RATES;
 
 settingsSchema.statics.getSingleton = async function getSingleton() {
   return this.findOneAndUpdate(

@@ -119,6 +119,15 @@ export const api = {
       headers: adminHeaders(adminKey),
       body: JSON.stringify(payload),
     }),
+
+  getSmmFeaturedRates: () => request('/api/smm/featured-rates'),
+
+  updateSmmFeaturedRates: (adminKey, rates) =>
+    request('/api/smm/featured-rates', {
+      method: 'PUT',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify({ rates }),
+    }),
 };
 
 export default api;

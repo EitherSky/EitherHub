@@ -4,6 +4,7 @@ const STATS_TTL_MS = 60 * 1000; // 1 minute
 const RATES_TTL_MS = 60 * 1000; // 1 minute
 const TRADES_TTL_MS = 45 * 1000; // 45 seconds
 const SMM_SERVICES_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const SMM_FEATURED_RATES_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 const DataCacheContext = createContext(null);
 
@@ -17,6 +18,7 @@ export function DataCacheProvider({ children }) {
     rates: null, // { data, ts }
     trades: {}, // { [filter]: { data, ts } }
     smmServices: null, // { data, ts }
+    smmFeaturedRates: null, // { data, ts }
   });
 
   const getStats = useCallback((allowStale = false) => {
@@ -59,6 +61,16 @@ export function DataCacheProvider({ children }) {
     storeRef.current.smmServices = { data, ts: Date.now() };
   }, []);
 
+  const getSmmFeaturedRates = useCallback((allowStale = false) => {
+    const entry = storeRef.current.smmFeaturedRates;
+    if (!entry) return null;
+    return allowStale || isFresh(entry, SMM_FEATURED_RATES_TTL_MS) ? entry.data : null;
+  }, []);
+
+  const setSmmFeaturedRates = useCallback((data) => {
+    storeRef.current.smmFeaturedRates = { data, ts: Date.now() };
+  }, []);
+
   const invalidate = useCallback((key) => {
     if (key === 'stats') {
       storeRef.current.stats = null;
@@ -68,6 +80,8 @@ export function DataCacheProvider({ children }) {
       storeRef.current.trades = {};
     } else if (key === 'smmServices') {
       storeRef.current.smmServices = null;
+    } else if (key === 'smmFeaturedRates') {
+      storeRef.current.smmFeaturedRates = null;
     }
   }, []);
 
@@ -81,6 +95,8 @@ export function DataCacheProvider({ children }) {
       setTrades,
       getSmmServices,
       setSmmServices,
+      getSmmFeaturedRates,
+      setSmmFeaturedRates,
       invalidate,
     }),
     [
@@ -92,6 +108,8 @@ export function DataCacheProvider({ children }) {
       setTrades,
       getSmmServices,
       setSmmServices,
+      getSmmFeaturedRates,
+      setSmmFeaturedRates,
       invalidate,
     ]
   );

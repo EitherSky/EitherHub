@@ -18,6 +18,16 @@ import { useDataCache } from '../context/DataCacheContext.jsx';
 
 const SESSION_KEY = 'eitherhub_admin_key';
 
+const DEFAULT_FEATURED_RATES = [
+  { key: 'followers', label: 'Instagram Followers', rate: 57 },
+  { key: 'comments', label: 'Instagram Comments', rate: 62 },
+  { key: 'likes', label: 'Instagram Likes', rate: 58 },
+  { key: 'reach', label: 'Instagram Reach', rate: 11 },
+  { key: 'views', label: 'Instagram Views', rate: 4 },
+  { key: 'reposts', label: 'Instagram Reposts', rate: 53 },
+  { key: 'shares', label: 'Instagram Shares', rate: 3 },
+];
+
 function fmtDisplay(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return '0';
@@ -95,6 +105,15 @@ export default function Admin() {
   const [customRateServiceId, setCustomRateServiceId] = useState('');
   const [customRateValue, setCustomRateValue] = useState('');
 
+  // Featured Instagram Rates state
+  const [featuredRates, setFeaturedRates] = useState(() =>
+    DEFAULT_FEATURED_RATES.map((item) => ({ ...item, rate: String(item.rate) }))
+  );
+  const [loadingFeaturedRates, setLoadingFeaturedRates] = useState(false);
+  const [savingFeaturedRates, setSavingFeaturedRates] = useState(false);
+  const [featuredNotice, setFeaturedNotice] = useState('');
+  const [featuredError, setFeaturedError] = useState('');
+
   function flashNotice(message) {
     setNotice(message);
     setTimeout(() => setNotice((prev) => (prev === message ? '' : prev)), 3000);
@@ -103,6 +122,11 @@ export default function Admin() {
   function flashSmmPricingNotice(message) {
     setSmmPricingNotice(message);
     setTimeout(() => setSmmPricingNotice((prev) => (prev === message ? '' : prev)), 3000);
+  }
+
+  function flashFeaturedNotice(message) {
+    setFeaturedNotice(message);
+    setTimeout(() => setFeaturedNotice((prev) => (prev === message ? '' : prev)), 3000);
   }
 
   function handleLogout(message = '') {
@@ -115,6 +139,8 @@ export default function Admin() {
     setSmmCustomRates({});
     setSmmPricingError('');
     setSmmPricingNotice('');
+    setFeaturedError('');
+    setFeaturedNotice('');
     if (message) setError(message);
   }
 
@@ -240,6 +266,57 @@ export default function Admin() {
     }
   }
 
+  const loadFeaturedRates = useCallback(async () => {
+    setLoadingFeaturedRates(true);
+    setFeaturedError('');
+    try {
+      const data = await api.getSmmFeaturedRates();
+      const list = Array.isArray(data?.rates) && data.rates.length > 0 ? data.rates : DEFAULT_FEATURED_RATES;
+      setFeaturedRates(list.map((item) => ({ key: item.key, label: item.label, rate: String(item.rate) })));
+    } catch (err) {
+      setFeaturedError(err.message);
+    } finally {
+      setLoadingFeaturedRates(false);
+    }
+  }, []);
+
+  function handleFeaturedRateChange(key, value) {
+    setFeaturedRates((prev) => prev.map((item) => (item.key === key ? { ...item, rate: value } : item)));
+  }
+
+  async function handleSaveFeaturedRates(e) {
+    e.preventDefault();
+    setFeaturedError('');
+
+    const payload = [];
+    for (const item of featuredRates) {
+      const parsed = Number(item.rate);
+      if (item.rate === '' || !Number.isFinite(parsed) || parsed < 0) {
+        setFeaturedError(`Rate for ${item.label} must be a non-negative number.`);
+        return;
+      }
+      payload.push({
+        key: item.key,
+        label: item.label,
+        rate: Number(parsed.toFixed(4)),
+      });
+    }
+
+    setSavingFeaturedRates(true);
+    try {
+      const updated = await api.updateSmmFeaturedRates(adminKeyRef.current, payload);
+      const nextList = Array.isArray(updated?.rates) ? updated.rates : payload;
+      setFeaturedRates(nextList.map((item) => ({ key: item.key, label: item.label, rate: String(item.rate) })));
+      cache.invalidate('smmFeaturedRates');
+      cache.setSmmFeaturedRates(nextList);
+      flashFeaturedNotice('Featured Instagram rates saved.');
+    } catch (err) {
+      if (!handleUnauthorized(err)) setFeaturedError(err.message);
+    } finally {
+      setSavingFeaturedRates(false);
+    }
+  }
+
   const loadDashboard = useCallback(
     async (activeKey) => {
       setLoadingData(true);
@@ -249,6 +326,7 @@ export default function Admin() {
         loadSmmBalance(keyToUse);
         loadSmmPricing(keyToUse);
       }
+      loadFeaturedRates();
       try {
         const [statsData, tradeData] = await Promise.all([
           api.getStats(),
@@ -272,7 +350,7 @@ export default function Admin() {
         setLoadingData(false);
       }
     },
-    [loadSmmBalance, loadSmmPricing]
+    [loadSmmBalance, loadSmmPricing, loadFeaturedRates]
   );
 
   // Verify any saved sessionStorage key on mount
@@ -755,6 +833,77 @@ export default function Admin() {
           </div>
         </section>
       </div>
+
+      {/* Featured Instagram Rates Editor */}
+      <section className="surface-panel p-5 sm:p-6">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold text-ink">Featured Instagram Rates (₹ / 1K)</h2>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              Displayed at the top of <code className="rounded border border-line bg-elevated px-1 py-0.5 text-[11px] text-ink">/smm</code>. Changes save to MongoDB and update immediately.
+            </p>
+          </div>
+          {loadingFeaturedRates && (
+            <span className="text-xs text-ink-muted">Loading…</span>
+          )}
+        </div>
+
+        {featuredNotice && (
+          <div className="mt-3 flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success-light">
+            <CheckCircle2 size={14} className="shrink-0" />
+            <span>{featuredNotice}</span>
+          </div>
+        )}
+
+        {featuredError && (
+          <div className="mt-3 rounded-lg border border-danger/35 bg-danger/10 px-3 py-2 text-xs text-danger-light">
+            {featuredError}
+          </div>
+        )}
+
+        <form onSubmit={handleSaveFeaturedRates} className="mt-4 space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {featuredRates.map((item) => (
+              <div key={item.key}>
+                <label
+                  htmlFor={`featured-rate-${item.key}`}
+                  className="mb-1.5 block text-xs font-medium text-ink-muted"
+                >
+                  {item.label}
+                </label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted">
+                    ₹
+                  </span>
+                  <input
+                    id={`featured-rate-${item.key}`}
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={item.rate}
+                    onChange={(e) => handleFeaturedRateChange(item.key, e.target.value)}
+                    className="field-input tabular-nums-mono pl-7 pr-10 py-2 text-sm"
+                    required
+                  />
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-ink-muted">
+                    /1K
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <button
+            id="save-featured-rates-btn"
+            type="submit"
+            disabled={savingFeaturedRates || loadingFeaturedRates}
+            className="btn-primary"
+          >
+            <Save size={15} />
+            <span>{savingFeaturedRates ? 'Saving…' : 'Save Featured Rates'}</span>
+          </button>
+        </form>
+      </section>
 
       {/* Rate Editor & Vouch Manager */}
       <div className="grid gap-6 lg:grid-cols-2">
