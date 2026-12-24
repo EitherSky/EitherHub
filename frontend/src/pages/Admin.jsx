@@ -14,6 +14,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { api } from '../api.js';
+import { useDataCache } from '../context/DataCacheContext.jsx';
 
 const SESSION_KEY = 'eitherhub_admin_key';
 
@@ -33,6 +34,7 @@ function typeBadgeClass(type) {
 }
 
 export default function Admin() {
+  const cache = useDataCache();
   const [adminKey, setAdminKey] = useState(() => sessionStorage.getItem(SESSION_KEY) || '');
   const adminKeyRef = useRef(adminKey);
   const [keyInput, setKeyInput] = useState('');
@@ -179,6 +181,7 @@ export default function Admin() {
       const updated = await api.updateSmmPricing(adminKeyRef.current, { markupPercent: parsed });
       setSmmMarkupInput(String(updated.markupPercent));
       setSmmCustomRates(updated.customRates || {});
+      cache.invalidate('smmServices');
       flashSmmPricingNotice(`Global markup saved (+${updated.markupPercent}%).`);
     } catch (err) {
       if (!handleUnauthorized(err)) setSmmPricingError(err.message);
@@ -210,6 +213,7 @@ export default function Admin() {
       setSmmCustomRates(updated.customRates || {});
       setCustomRateServiceId('');
       setCustomRateValue('');
+      cache.invalidate('smmServices');
       flashSmmPricingNotice(`Custom rate saved for service #${serviceId}.`);
     } catch (err) {
       if (!handleUnauthorized(err)) setSmmPricingError(err.message);
@@ -227,6 +231,7 @@ export default function Admin() {
       });
       setSmmMarkupInput(String(updated.markupPercent));
       setSmmCustomRates(updated.customRates || {});
+      cache.invalidate('smmServices');
       flashSmmPricingNotice(`Removed custom rate for service #${serviceId}.`);
     } catch (err) {
       if (!handleUnauthorized(err)) setSmmPricingError(err.message);
@@ -348,6 +353,8 @@ export default function Admin() {
         c2cFeePercent: String(updated.c2cFeePercent),
         baseMarketRate: String(updated.baseMarketRate),
       });
+      cache.invalidate('rates');
+      cache.invalidate('stats');
       flashNotice('Exchange rates updated.');
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
@@ -363,6 +370,7 @@ export default function Admin() {
       const updated = await api.updateVouch(adminKey, { delta: 1 });
       setStats((prev) => ({ ...prev, vouchCount: updated.vouchCount }));
       setCustomVouch(String(updated.vouchCount));
+      cache.invalidate('stats');
       flashNotice('Vouch count incremented (+1).');
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
@@ -385,6 +393,7 @@ export default function Admin() {
       const updated = await api.updateVouch(adminKey, { vouchCount: parsed });
       setStats((prev) => ({ ...prev, vouchCount: updated.vouchCount }));
       setCustomVouch(String(updated.vouchCount));
+      cache.invalidate('stats');
       flashNotice(`Vouch count set to ${updated.vouchCount}.`);
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
@@ -442,6 +451,8 @@ export default function Admin() {
         outputAmount: '',
         note: '',
       }));
+      cache.invalidate('trades');
+      cache.invalidate('stats');
       flashNotice('Trade logged successfully.');
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
@@ -457,6 +468,8 @@ export default function Admin() {
       await api.deleteTrade(adminKey, id);
       setTrades((prev) => prev.filter((item) => item._id !== id));
       setConfirmDeleteId('');
+      cache.invalidate('trades');
+      cache.invalidate('stats');
       flashNotice('Trade deleted.');
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
@@ -521,8 +534,8 @@ export default function Admin() {
         </div>
         <div className="flex items-center gap-2.5">
           <button type="button" onClick={() => loadDashboard()} className="btn-secondary">
-            <RefreshCw size={15} className={loadingData || loadingSmmBalance ? 'animate-spin' : ''} />
-            <span>Refresh</span>
+            <RefreshCw size={15} />
+            <span>{loadingData || loadingSmmBalance ? 'Refreshing…' : 'Refresh'}</span>
           </button>
           <button id="admin-logout-btn" type="button" onClick={() => handleLogout()} className="btn-secondary">
             <LogOut size={15} />
@@ -583,7 +596,7 @@ export default function Admin() {
             disabled={loadingSmmBalance}
             className="btn-secondary w-full"
           >
-            <RefreshCw size={14} className={loadingSmmBalance ? 'animate-spin' : ''} />
+            <RefreshCw size={14} />
             <span>{loadingSmmBalance ? 'Checking…' : 'Check Balance'}</span>
           </button>
         </section>

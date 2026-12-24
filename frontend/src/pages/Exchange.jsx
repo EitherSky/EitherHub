@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Check,
@@ -8,6 +8,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api } from '../api.js';
+import { useDataCache } from '../context/DataCacheContext.jsx';
 
 const COINS = ['LTC', 'USDT', 'BTC', 'SOL'];
 const DISCORD_USER_ID = '1130089558734803025';
@@ -61,10 +62,44 @@ function typeBadgeClass(type) {
   return 'border-line bg-elevated text-ink';
 }
 
+const TradeRow = memo(function TradeRow({ trade }) {
+  return (
+    <tr className="hover:bg-elevated">
+      <td className="px-5 py-3.5">
+        <span
+          className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-semibold ${typeBadgeClass(
+            trade.type
+          )}`}
+        >
+          {trade.type}
+        </span>
+      </td>
+      <td className="tabular-nums-mono px-5 py-3.5 text-ink">
+        {fmtDisplay(trade.inputAmount)}{' '}
+        <span className="text-ink-muted">{trade.fromCurrency}</span>
+      </td>
+      <td className="tabular-nums-mono px-5 py-3.5 text-accent-hover">
+        {fmtDisplay(trade.outputAmount)}{' '}
+        <span className="text-accent/80">{trade.toCurrency}</span>
+      </td>
+      <td className="tabular-nums-mono px-5 py-3.5 text-ink">
+        {trade.rateUsed}
+      </td>
+      <td className="max-w-[220px] truncate px-5 py-3.5 text-ink-muted" title={trade.note || ''}>
+        {trade.note || '—'}
+      </td>
+      <td className="whitespace-nowrap px-5 py-3.5 text-xs text-ink-muted">
+        {trade.createdAt ? new Date(trade.createdAt).toLocaleString('en-IN') : '—'}
+      </td>
+    </tr>
+  );
+});
+
 export default function Exchange() {
-  const [rates, setRates] = useState(DEFAULT_RATES);
-  const [trades, setTrades] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const cache = useDataCache();
+  const [rates, setRates] = useState(() => cache.getRates(true) || DEFAULT_RATES);
+  const [trades, setTrades] = useState(() => cache.getTrades('ALL', true) || []);
+  const [loading, setLoading] = useState(() => !(cache.getRates() && cache.getTrades('ALL')));
   const [error, setError] = useState('');
   const [tradeFilter, setTradeFilter] = useState('ALL');
 
@@ -76,13 +111,22 @@ export default function Exchange() {
 
   // Two-way input states per tab
   const [i2cInr, setI2cInr] = useState('10500');
-  const [i2cUsd, setI2cUsd] = useState('100');
+  const [i2cUsd, setI2cUsd] = useState(() => {
+    const r = cache.getRates(true) || DEFAULT_RATES;
+    return r.i2cRate > 0 ? fmt(10500 / r.i2cRate, 2) : '100';
+  });
 
   const [c2iUsd, setC2iUsd] = useState('100');
-  const [c2iInr, setC2iInr] = useState('10200');
+  const [c2iInr, setC2iInr] = useState(() => {
+    const r = cache.getRates(true) || DEFAULT_RATES;
+    return fmt(100 * r.c2iRate, 2);
+  });
 
   const [c2cInUsd, setC2cInUsd] = useState('100');
-  const [c2cOutUsd, setC2cOutUsd] = useState('94');
+  const [c2cOutUsd, setC2cOutUsd] = useState(() => {
+    const r = cache.getRates(true) || DEFAULT_RATES;
+    return fmt(100 * (1 - r.c2cFeePercent / 100), 2);
+  });
 
   const i2cInrRef = useRef(i2cInr);
   const c2iUsdRef = useRef(c2iUsd);
@@ -100,40 +144,61 @@ export default function Exchange() {
 
   const [copiedKey, setCopiedKey] = useState('');
 
-  const loadData = useCallback(async (activeFilter = tradeFilter) => {
-    setError('');
-    try {
-      const [rateData, tradeData] = await Promise.all([
-        api.getRates(),
-        api.getTrades({ limit: 50, type: activeFilter }),
-      ]);
-      setRates(rateData);
-      setTrades(tradeData);
-
-      const i2cVal = parseFloat(i2cInrRef.current);
-      if (Number.isFinite(i2cVal) && rateData.i2cRate > 0) {
-        setI2cUsd(fmt(i2cVal / rateData.i2cRate, 2));
-      }
-
-      const c2iVal = parseFloat(c2iUsdRef.current);
-      if (Number.isFinite(c2iVal)) {
-        setC2iInr(fmt(c2iVal * rateData.c2iRate, 2));
-      }
-
-      const c2cVal = parseFloat(c2cInUsdRef.current);
-      const factor = 1 - rateData.c2cFeePercent / 100;
-      if (Number.isFinite(c2cVal) && factor > 0) {
-        setC2cOutUsd(fmt(c2cVal * factor, 2));
-      }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
+  const applyRates = useCallback((rateData) => {
+    setRates(rateData);
+    const i2cVal = parseFloat(i2cInrRef.current);
+    if (Number.isFinite(i2cVal) && rateData.i2cRate > 0) {
+      setI2cUsd(fmt(i2cVal / rateData.i2cRate, 2));
     }
-  }, [tradeFilter]);
+
+    const c2iVal = parseFloat(c2iUsdRef.current);
+    if (Number.isFinite(c2iVal)) {
+      setC2iInr(fmt(c2iVal * rateData.c2iRate, 2));
+    }
+
+    const c2cVal = parseFloat(c2cInUsdRef.current);
+    const factor = 1 - rateData.c2cFeePercent / 100;
+    if (Number.isFinite(c2cVal) && factor > 0) {
+      setC2cOutUsd(fmt(c2cVal * factor, 2));
+    }
+  }, []);
+
+  const loadData = useCallback(
+    async (activeFilter = tradeFilter, force = false) => {
+      const cachedRates = !force ? cache.getRates() : null;
+      const cachedTrades = !force ? cache.getTrades(activeFilter) : null;
+
+      if (cachedRates && cachedTrades) {
+        applyRates(cachedRates);
+        setTrades(cachedTrades);
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      setError('');
+      try {
+        const [rateData, tradeData] = await Promise.all([
+          cachedRates ? Promise.resolve(cachedRates) : api.getRates(),
+          cachedTrades
+            ? Promise.resolve(cachedTrades)
+            : api.getTrades({ limit: 50, type: activeFilter }),
+        ]);
+        if (!cachedRates) cache.setRates(rateData);
+        if (!cachedTrades) cache.setTrades(activeFilter, tradeData);
+        applyRates(rateData);
+        setTrades(tradeData);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [tradeFilter, cache, applyRates]
+  );
 
   useEffect(() => {
-    loadData(tradeFilter);
+    loadData(tradeFilter, false);
   }, [loadData, tradeFilter]);
 
   // Two-way conversion handlers
@@ -295,14 +360,12 @@ export default function Exchange() {
         </div>
         <button
           type="button"
-          onClick={() => {
-            setLoading(true);
-            loadData(tradeFilter);
-          }}
+          onClick={() => loadData(tradeFilter, true)}
+          disabled={loading}
           className="btn-secondary self-start sm:self-auto"
         >
-          <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-          <span>Sync Rates</span>
+          <RefreshCw size={15} />
+          <span>{loading ? 'Syncing…' : 'Sync Rates'}</span>
         </button>
       </div>
 
@@ -756,34 +819,7 @@ export default function Exchange() {
             {trades.length > 0 && (
               <tbody className="divide-y divide-line">
                 {trades.map((trade) => (
-                  <tr key={trade._id} className="transition-colors hover:bg-elevated">
-                    <td className="px-5 py-3.5">
-                      <span
-                        className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-semibold ${typeBadgeClass(
-                          trade.type
-                        )}`}
-                      >
-                        {trade.type}
-                      </span>
-                    </td>
-                    <td className="tabular-nums-mono px-5 py-3.5 text-ink">
-                      {fmtDisplay(trade.inputAmount)}{' '}
-                      <span className="text-ink-muted">{trade.fromCurrency}</span>
-                    </td>
-                    <td className="tabular-nums-mono px-5 py-3.5 text-accent-hover">
-                      {fmtDisplay(trade.outputAmount)}{' '}
-                      <span className="text-accent/80">{trade.toCurrency}</span>
-                    </td>
-                    <td className="tabular-nums-mono px-5 py-3.5 text-ink">
-                      {trade.rateUsed}
-                    </td>
-                    <td className="max-w-[220px] truncate px-5 py-3.5 text-ink-muted" title={trade.note || ''}>
-                      {trade.note || '—'}
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-xs text-ink-muted">
-                      {trade.createdAt ? new Date(trade.createdAt).toLocaleString('en-IN') : '—'}
-                    </td>
-                  </tr>
+                  <TradeRow key={trade._id} trade={trade} />
                 ))}
               </tbody>
             )}

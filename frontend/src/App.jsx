@@ -5,7 +5,10 @@ import Home from './pages/Home.jsx';
 import Exchange from './pages/Exchange.jsx';
 import Smm from './pages/Smm.jsx';
 import Admin from './pages/Admin.jsx';
+import { DataCacheProvider } from './context/DataCacheContext.jsx';
 import { api } from './api.js';
+
+const HEALTH_POLL_INTERVAL_MS = 60000;
 
 export default function App() {
   const [health, setHealth] = useState({ status: 'checking', db: null, error: null });
@@ -14,25 +17,46 @@ export default function App() {
   const refreshHealth = useCallback(async () => {
     try {
       const data = await api.checkHealth();
-      setHealth({
-        status: data?.status === 'ok' ? 'online' : 'degraded',
-        db: data?.db || null,
-        uptime: data?.uptime ?? null,
-        error: null,
+      const nextStatus = data?.status === 'ok' ? 'online' : 'degraded';
+      const nextDb = data?.db || null;
+      setHealth((prev) => {
+        if (
+          prev.status === nextStatus &&
+          prev.db?.connected === nextDb?.connected &&
+          prev.db?.state === nextDb?.state &&
+          prev.error === null
+        ) {
+          return prev;
+        }
+        return {
+          status: nextStatus,
+          db: nextDb,
+          uptime: data?.uptime ?? null,
+          error: null,
+        };
       });
     } catch (err) {
-      setHealth({
-        status: 'offline',
-        db: null,
-        uptime: null,
-        error: err.message,
+      setHealth((prev) => {
+        if (prev.status === 'offline' && prev.error === err.message) {
+          return prev;
+        }
+        return {
+          status: 'offline',
+          db: null,
+          uptime: null,
+          error: err.message,
+        };
       });
     }
   }, []);
 
   useEffect(() => {
     refreshHealth();
-    const timer = setInterval(refreshHealth, 30000);
+    const timer = setInterval(() => {
+      if (!document.hidden) {
+        refreshHealth();
+      }
+    }, HEALTH_POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [refreshHealth]);
 
@@ -41,14 +65,16 @@ export default function App() {
   }, [pathname]);
 
   return (
-    <Layout health={health} onRefreshHealth={refreshHealth}>
-      <Routes>
-        <Route path="/" element={<Home health={health} onRefreshHealth={refreshHealth} />} />
-        <Route path="/exchange" element={<Exchange />} />
-        <Route path="/smm" element={<Smm />} />
-        <Route path="/admin" element={<Admin />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </Layout>
+    <DataCacheProvider>
+      <Layout health={health} onRefreshHealth={refreshHealth}>
+        <Routes>
+          <Route path="/" element={<Home health={health} onRefreshHealth={refreshHealth} />} />
+          <Route path="/exchange" element={<Exchange />} />
+          <Route path="/smm" element={<Smm />} />
+          <Route path="/admin" element={<Admin />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Layout>
+    </DataCacheProvider>
   );
 }

@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Layers,
   RefreshCw,
@@ -9,8 +11,10 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { api } from '../api.js';
+import { useDataCache } from '../context/DataCacheContext.jsx';
 
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 25;
+const SEARCH_DEBOUNCE_MS = 250;
 
 function formatRate(value) {
   const num = Number(value);
@@ -45,25 +49,71 @@ function statusBadgeClass(status) {
   return 'border-accent/35 bg-accent/10 text-accent-hover';
 }
 
+const ServiceRow = memo(function ServiceRow({ service, isSelected, onSelect }) {
+  return (
+    <tr className={isSelected ? 'bg-elevated' : 'hover:bg-elevated/60'}>
+      <td className="tabular-nums-mono whitespace-nowrap px-5 py-3 text-xs font-semibold text-accent">
+        #{service.service}
+      </td>
+      <td className="max-w-[380px] px-5 py-3">
+        <p className="font-medium leading-snug text-ink">{service.name}</p>
+        <p className="mt-0.5 truncate text-xs text-ink-muted">{service.category}</p>
+      </td>
+      <td className="tabular-nums-mono whitespace-nowrap px-5 py-3 font-medium text-ink">
+        {formatRate(service.rate)}
+      </td>
+      <td className="tabular-nums-mono whitespace-nowrap px-5 py-3 text-xs text-ink-muted">
+        {formatInt(service.min)} / {formatInt(service.max)}
+      </td>
+      <td className="whitespace-nowrap px-5 py-3">
+        {service.refill ? (
+          <span className="inline-flex items-center gap-1 rounded-md border border-success/30 bg-success/10 px-2 py-0.5 text-xs font-medium text-success-light">
+            <ShieldCheck size={12} />
+            Refill
+          </span>
+        ) : (
+          <span className="text-xs text-ink-muted">—</span>
+        )}
+      </td>
+      <td className="whitespace-nowrap px-5 py-3 text-right">
+        <button
+          type="button"
+          onClick={() => onSelect(service)}
+          className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+            isSelected
+              ? 'bg-accent text-canvas hover:bg-accent-hover'
+              : 'border border-line bg-canvas text-ink hover:border-accent/60 hover:bg-elevated'
+          }`}
+        >
+          {isSelected ? 'Selected' : 'Select'}
+        </button>
+      </td>
+    </tr>
+  );
+});
+
 export default function Smm() {
+  const cache = useDataCache();
   const orderSectionRef = useRef(null);
 
-  const [services, setServices] = useState([]);
-  const [cachedAt, setCachedAt] = useState('');
-  const [loadingServices, setLoadingServices] = useState(true);
+  const initialCache = cache.getSmmServices(true);
+  const [services, setServices] = useState(() => initialCache?.services || []);
+  const [cachedAt, setCachedAt] = useState(() => initialCache?.cachedAt || '');
+  const [loadingServices, setLoadingServices] = useState(() => !cache.getSmmServices());
   const [servicesError, setServicesError] = useState('');
 
-  // Filtering
+  // Filtering & pagination
   const [categoryFilter, setCategoryFilter] = useState('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
 
   // Order form
-  const [orderForm, setOrderForm] = useState({
-    service: '',
+  const [orderForm, setOrderForm] = useState(() => ({
+    service: initialCache?.services?.[0] ? String(initialCache.services[0].service) : '',
     link: '',
     quantity: '',
-  });
+  }));
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [orderError, setOrderError] = useState('');
   const [orderResult, setOrderResult] = useState(null);
@@ -74,27 +124,55 @@ export default function Smm() {
   const [statusError, setStatusError] = useState('');
   const [statusResult, setStatusResult] = useState(null);
 
-  const loadServices = useCallback(async () => {
-    setLoadingServices(true);
-    setServicesError('');
-    try {
-      const data = await api.getSmmServices();
-      const list = Array.isArray(data) ? data : Array.isArray(data?.services) ? data.services : [];
-      setServices(list);
-      setCachedAt(data?.cachedAt || '');
-      setOrderForm((prev) => {
-        if (prev.service || list.length === 0) return prev;
-        return { ...prev, service: String(list[0].service) };
-      });
-    } catch (err) {
-      setServicesError(err.message);
-    } finally {
-      setLoadingServices(false);
-    }
-  }, []);
+  // 250ms debounce for search input
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim().toLowerCase());
+      setCurrentPage(1);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  const loadServices = useCallback(
+    async (force = false) => {
+      if (!force) {
+        const cached = cache.getSmmServices();
+        if (cached) {
+          setServices(cached.services);
+          setCachedAt(cached.cachedAt || '');
+          setLoadingServices(false);
+          setOrderForm((prev) => {
+            if (prev.service || cached.services.length === 0) return prev;
+            return { ...prev, service: String(cached.services[0].service) };
+          });
+          return;
+        }
+      }
+
+      setLoadingServices(true);
+      setServicesError('');
+      try {
+        const data = await api.getSmmServices();
+        const list = Array.isArray(data) ? data : Array.isArray(data?.services) ? data.services : [];
+        const syncedAt = data?.cachedAt || new Date().toISOString();
+        cache.setSmmServices({ services: list, cachedAt: syncedAt });
+        setServices(list);
+        setCachedAt(syncedAt);
+        setOrderForm((prev) => {
+          if (prev.service || list.length === 0) return prev;
+          return { ...prev, service: String(list[0].service) };
+        });
+      } catch (err) {
+        setServicesError(err.message);
+      } finally {
+        setLoadingServices(false);
+      }
+    },
+    [cache]
+  );
 
   useEffect(() => {
-    loadServices();
+    loadServices(false);
   }, [loadServices]);
 
   const categories = useMemo(() => {
@@ -106,9 +184,12 @@ export default function Smm() {
   }, [services]);
 
   const filteredServices = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearch;
+    const hasCategory = categoryFilter !== 'ALL';
+    if (!hasCategory && !q) return services;
+
     return services.filter((s) => {
-      if (categoryFilter !== 'ALL' && s.category !== categoryFilter) {
+      if (hasCategory && s.category !== categoryFilter) {
         return false;
       }
       if (!q) return true;
@@ -118,12 +199,15 @@ export default function Smm() {
         String(s.category || '').toLowerCase().includes(q)
       );
     });
-  }, [services, categoryFilter, searchQuery]);
+  }, [services, categoryFilter, debouncedSearch]);
 
-  const visibleServices = useMemo(
-    () => filteredServices.slice(0, visibleCount),
-    [filteredServices, visibleCount]
-  );
+  const totalPages = Math.max(1, Math.ceil(filteredServices.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  const pageServices = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredServices.slice(start, start + PAGE_SIZE);
+  }, [filteredServices, safePage]);
 
   const selectedService = useMemo(() => {
     const id = String(orderForm.service || '').trim();
@@ -139,7 +223,7 @@ export default function Smm() {
     return (qty / 1000) * rate;
   }, [selectedService, orderForm.quantity]);
 
-  function handleSelectService(service) {
+  const handleSelectService = useCallback((service) => {
     setOrderForm((prev) => ({
       ...prev,
       service: String(service.service),
@@ -154,8 +238,8 @@ export default function Smm() {
     }));
     setOrderError('');
     setOrderResult(null);
-    orderSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
+    orderSectionRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
+  }, []);
 
   async function handleSubmitOrder(e) {
     e.preventDefault();
@@ -231,8 +315,11 @@ export default function Smm() {
     }
   }
 
+  const pageStart = filteredServices.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
+  const pageEnd = Math.min(safePage * PAGE_SIZE, filteredServices.length);
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* Page Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -252,12 +339,12 @@ export default function Smm() {
           )}
           <button
             type="button"
-            onClick={loadServices}
+            onClick={() => loadServices(true)}
             disabled={loadingServices}
             className="btn-secondary"
           >
-            <RefreshCw size={15} className={loadingServices ? 'animate-spin' : ''} />
-            <span>Refresh Services</span>
+            <RefreshCw size={15} />
+            <span>{loadingServices ? 'Loading…' : 'Refresh'}</span>
           </button>
         </div>
       </div>
@@ -269,7 +356,7 @@ export default function Smm() {
       )}
 
       {/* Order Form & Order Status Check */}
-      <div ref={orderSectionRef} className="grid gap-6 lg:grid-cols-5 scroll-mt-20">
+      <div ref={orderSectionRef} className="grid gap-6 scroll-mt-20 lg:grid-cols-5">
         {/* New Order Form */}
         <section className="surface-panel p-5 sm:p-6 lg:col-span-3">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent">
@@ -424,7 +511,7 @@ export default function Smm() {
             <span>Order Status Check</span>
           </div>
           <p className="mt-1 text-xs text-ink-muted">
-            Enter an Order ID to view live delivery progress from EasySmmPanel.
+            Enter an Order ID to view live delivery progress.
           </p>
 
           <form onSubmit={handleCheckStatus} className="mt-5 space-y-3">
@@ -500,7 +587,7 @@ export default function Smm() {
             </div>
           ) : (
             <div className="surface-subtle mt-5 flex flex-1 items-center justify-center p-6 text-center text-xs text-ink-muted">
-              Status details (status, charge, start count, remains) will appear here after lookup.
+              Status details will appear here after lookup.
             </div>
           )}
         </section>
@@ -509,7 +596,7 @@ export default function Smm() {
       {/* Live Services Catalog */}
       <section className="surface-panel overflow-hidden">
         <div className="border-b border-line px-5 py-4">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <div className="flex items-center gap-2">
                 <Layers size={17} className="text-accent" />
@@ -518,7 +605,9 @@ export default function Smm() {
               <p className="mt-0.5 text-xs text-ink-muted">
                 {loadingServices && services.length === 0
                   ? 'Loading live services…'
-                  : `Showing ${visibleServices.length} of ${filteredServices.length} matching services (${services.length} total).`}
+                  : filteredServices.length === 0
+                  ? `0 matching services (${services.length} total).`
+                  : `Showing ${pageStart}–${pageEnd} of ${filteredServices.length} matching services (${services.length} total).`}
               </p>
             </div>
 
@@ -531,11 +620,8 @@ export default function Smm() {
                 <input
                   id="smm-search-input"
                   type="text"
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setVisibleCount(PAGE_SIZE);
-                  }}
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Search ID, name, or category"
                   className="field-input py-2 pl-9 text-xs sm:text-sm"
                 />
@@ -546,7 +632,7 @@ export default function Smm() {
                 value={categoryFilter}
                 onChange={(e) => {
                   setCategoryFilter(e.target.value);
-                  setVisibleCount(PAGE_SIZE);
+                  setCurrentPage(1);
                 }}
                 aria-label="Filter by category"
                 className="field-input py-2 text-xs sm:w-60 sm:text-sm"
@@ -576,62 +662,22 @@ export default function Smm() {
                 <th className="px-5 py-3 text-right">Action</th>
               </tr>
             </thead>
-            {visibleServices.length > 0 && (
+            {pageServices.length > 0 && (
               <tbody className="divide-y divide-line">
-                {visibleServices.map((service) => {
-                  const isSelected = String(orderForm.service) === String(service.service);
-                  return (
-                    <tr
-                      key={service.service}
-                      className={`transition-colors ${
-                        isSelected ? 'bg-elevated' : 'hover:bg-elevated/60'
-                      }`}
-                    >
-                      <td className="tabular-nums-mono whitespace-nowrap px-5 py-3.5 text-xs font-semibold text-accent">
-                        #{service.service}
-                      </td>
-                      <td className="max-w-[380px] px-5 py-3.5">
-                        <p className="font-medium leading-snug text-ink">{service.name}</p>
-                        <p className="mt-0.5 truncate text-xs text-ink-muted">{service.category}</p>
-                      </td>
-                      <td className="tabular-nums-mono whitespace-nowrap px-5 py-3.5 font-medium text-ink">
-                        {formatRate(service.rate)}
-                      </td>
-                      <td className="tabular-nums-mono whitespace-nowrap px-5 py-3.5 text-xs text-ink-muted">
-                        {formatInt(service.min)} / {formatInt(service.max)}
-                      </td>
-                      <td className="whitespace-nowrap px-5 py-3.5">
-                        {service.refill ? (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-success/30 bg-success/10 px-2 py-0.5 text-xs font-medium text-success-light">
-                            <ShieldCheck size={12} />
-                            Refill
-                          </span>
-                        ) : (
-                          <span className="text-xs text-ink-muted">—</span>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleSelectService(service)}
-                          className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                            isSelected
-                              ? 'bg-accent text-canvas hover:bg-accent-hover'
-                              : 'border border-line bg-canvas text-ink hover:border-accent/60 hover:bg-elevated'
-                          }`}
-                        >
-                          {isSelected ? 'Selected' : 'Select'}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {pageServices.map((service) => (
+                  <ServiceRow
+                    key={service.service}
+                    service={service}
+                    isSelected={String(orderForm.service) === String(service.service)}
+                    onSelect={handleSelectService}
+                  />
+                ))}
               </tbody>
             )}
           </table>
         </div>
 
-        {visibleServices.length === 0 && (
+        {pageServices.length === 0 && (
           <div className="px-5 py-10 text-center text-sm text-ink-muted">
             {loadingServices
               ? 'Loading services from EasySmmPanel…'
@@ -641,15 +687,31 @@ export default function Smm() {
           </div>
         )}
 
-        {filteredServices.length > visibleCount && (
-          <div className="border-t border-line px-5 py-4 text-center">
-            <button
-              type="button"
-              onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-              className="btn-secondary"
-            >
-              Show More ({filteredServices.length - visibleCount} remaining)
-            </button>
+        {totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3.5">
+            <span className="tabular-nums-mono text-xs text-ink-muted">
+              Page {safePage} of {totalPages}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={safePage <= 1}
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronLeft size={14} />
+                <span>Previous</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={safePage >= totalPages}
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <span>Next</span>
+                <ChevronRight size={14} />
+              </button>
+            </div>
           </div>
         )}
       </section>
