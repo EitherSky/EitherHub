@@ -7,6 +7,7 @@ import {
   Award,
   CheckCircle2,
   RefreshCw,
+  Share2,
   ShieldCheck,
   TrendingDown,
   TrendingUp,
@@ -248,7 +249,7 @@ export default function Home({ health, onRefreshHealth }) {
       </section>
 
       {/* Quick Navigation Cards */}
-      <section className="grid gap-4 md:grid-cols-2">
+      <section className="grid gap-4 md:grid-cols-3">
         <Link
           to="/exchange"
           className="surface-panel group flex items-start justify-between gap-4 p-6 transition-colors hover:border-accent/50 hover:bg-elevated"
@@ -261,6 +262,26 @@ export default function Home({ health, onRefreshHealth }) {
             <p className="text-sm text-ink-muted">
               Two-way I2C, C2I, and C2C calculator with coin swap, trade slip export, Discord vouch
               copying, and live trade history.
+            </p>
+          </div>
+          <ArrowRight
+            size={20}
+            className="mt-1 shrink-0 text-ink-muted transition-all group-hover:translate-x-1 group-hover:text-accent"
+          />
+        </Link>
+
+        <Link
+          to="/smm"
+          className="surface-panel group flex items-start justify-between gap-4 p-6 transition-colors hover:border-accent/50 hover:bg-elevated"
+        >
+          <div className="space-y-2">
+            <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
+              <Share2 size={20} />
+            </div>
+            <h3 className="text-lg font-semibold text-ink">SMM Services</h3>
+            <p className="text-sm text-ink-muted">
+              Dedicated workspace for social media marketing services, order placement, and
+              delivery tracking.
             </p>
           </div>
           <ArrowRight
