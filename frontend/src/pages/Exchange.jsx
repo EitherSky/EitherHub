@@ -56,7 +56,7 @@ async function copyText(text) {
 }
 
 function typeBadgeClass(type) {
-  if (type === 'I2C') return 'border-sage/30 bg-sage/10 text-sage-light';
+  if (type === 'I2C') return 'border-success/30 bg-success/10 text-success-light';
   if (type === 'C2I') return 'border-accent/35 bg-accent/10 text-accent-hover';
   return 'border-line bg-elevated text-ink';
 }
@@ -307,7 +307,7 @@ export default function Exchange() {
       </div>
 
       {error && (
-        <div className="rounded-lg border border-terracotta/35 bg-terracotta/10 px-4 py-3 text-sm text-terracotta-light">
+        <div className="rounded-lg border border-danger/35 bg-danger/10 px-4 py-3 text-sm text-danger-light">
           {error}
         </div>
       )}
@@ -343,7 +343,7 @@ export default function Exchange() {
             <div className="mt-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
                 <span>Active I2C Rate</span>
-                <span className="tabular-nums-mono rounded-md border border-sage/30 bg-sage/10 px-2.5 py-1 font-medium text-sage-light">
+                <span className="tabular-nums-mono rounded-md border border-success/30 bg-success/10 px-2.5 py-1 font-medium text-success-light">
                   ₹{rates.i2cRate} / $1
                 </span>
               </div>
@@ -650,7 +650,7 @@ export default function Exchange() {
               className="btn-secondary flex-1 sm:flex-none"
             >
               {copiedKey === 'vouch' ? (
-                <Check size={16} className="text-sage-light" />
+                <Check size={16} className="text-success-light" />
               ) : (
                 <Copy size={16} />
               )}
@@ -702,7 +702,7 @@ export default function Exchange() {
                 aria-label="Copy Discord vouch"
               >
                 {copiedKey === 'vouch-mini' ? (
-                  <Check size={14} className="text-sage-light" />
+                  <Check size={14} className="text-success-light" />
                 ) : (
                   <Copy size={14} />
                 )}

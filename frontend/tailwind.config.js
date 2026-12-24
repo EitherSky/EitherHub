@@ -8,26 +8,26 @@ export default {
         mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
       colors: {
-        canvas: '#14100D',
-        surface: '#1C1713',
-        elevated: '#261F1A',
-        line: '#2E2620',
-        input: '#120E0B',
+        canvas: '#0A0A0A',
+        surface: '#111111',
+        elevated: '#1A1A1A',
+        line: '#262626',
+        input: '#0A0A0A',
         accent: {
-          DEFAULT: '#C89B6E',
-          hover: '#D8AF85',
+          DEFAULT: '#FFFFFF',
+          hover: '#E5E5E5',
         },
         ink: {
-          DEFAULT: '#F3ECE4',
-          muted: '#A89A8E',
+          DEFAULT: '#FFFFFF',
+          muted: '#A1A1AA',
         },
-        sage: {
-          DEFAULT: '#7FA67A',
-          light: '#A8C4A4',
+        success: {
+          DEFAULT: '#22C55E',
+          light: '#4ADE80',
         },
-        terracotta: {
-          DEFAULT: '#C76D5E',
-          light: '#E09689',
+        danger: {
+          DEFAULT: '#EF4444',
+          light: '#F87171',
         },
       },
     },

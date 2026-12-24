@@ -19,12 +19,12 @@ const NAV_ITEMS = [
 
 function StatusDot({ status }) {
   if (status === 'online') {
-    return <span className="h-2 w-2 rounded-full bg-sage" />;
+    return <span className="h-2 w-2 rounded-full bg-success" />;
   }
   if (status === 'checking') {
     return <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />;
   }
-  return <span className="h-2 w-2 rounded-full bg-terracotta" />;
+  return <span className="h-2 w-2 rounded-full bg-danger" />;
 }
 
 function BrandMark() {

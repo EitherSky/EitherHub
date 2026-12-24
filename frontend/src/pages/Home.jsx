@@ -114,7 +114,7 @@ export default function Home({ health, onRefreshHealth }) {
       </section>
 
       {error && (
-        <div className="rounded-lg border border-terracotta/35 bg-terracotta/10 px-4 py-3 text-sm text-terracotta-light">
+        <div className="rounded-lg border border-danger/35 bg-danger/10 px-4 py-3 text-sm text-danger-light">
           {error}
         </div>
       )}
@@ -128,10 +128,10 @@ export default function Home({ health, onRefreshHealth }) {
               size={16}
               className={
                 isOnline
-                  ? 'text-sage'
+                  ? 'text-success'
                   : health.status === 'checking'
                   ? 'text-accent'
-                  : 'text-terracotta'
+                  : 'text-danger'
               }
             />
           </div>
@@ -139,10 +139,10 @@ export default function Home({ health, onRefreshHealth }) {
             <span
               className={`h-2.5 w-2.5 rounded-full ${
                 isOnline
-                  ? 'bg-sage'
+                  ? 'bg-success'
                   : health.status === 'checking'
                   ? 'animate-pulse bg-accent'
-                  : 'bg-terracotta'
+                  : 'bg-danger'
               }`}
             />
             <span className="text-xl font-semibold text-ink">
@@ -209,7 +209,7 @@ export default function Home({ health, onRefreshHealth }) {
 
         <div className="grid gap-4 md:grid-cols-3">
           <div className="surface-panel p-5">
-            <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-sage-light">
+            <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-success-light">
               <TrendingUp size={15} />
               <span>I2C (Buy Crypto)</span>
             </div>

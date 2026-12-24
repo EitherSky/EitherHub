@@ -10,24 +10,24 @@
   body {
     min-height: 100vh;
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    background-color: #14100D;
-    color: #F3ECE4;
+    background-color: #0A0A0A;
+    color: #FFFFFF;
   }
 
-  /* Subtle warm dark scrollbar */
+  /* Subtle monochrome dark scrollbar */
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
   ::-webkit-scrollbar-track {
-    background: #14100D;
+    background: #0A0A0A;
   }
   ::-webkit-scrollbar-thumb {
-    background: #2E2620;
+    background: #262626;
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #43372F;
+    background: #3F3F46;
   }
 }
 
@@ -53,7 +53,7 @@
   }
 
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-terracotta/35 bg-terracotta/10 px-3 py-1.5 text-xs font-medium text-terracotta-light transition-colors hover:bg-terracotta/20 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-danger/35 bg-danger/10 px-3 py-1.5 text-xs font-medium text-danger-light transition-colors hover:bg-danger/20 disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .tabular-nums-mono {

@@ -27,7 +27,7 @@ function fmtDisplay(value) {
 }
 
 function typeBadgeClass(type) {
-  if (type === 'I2C') return 'border-sage/30 bg-sage/10 text-sage-light';
+  if (type === 'I2C') return 'border-success/30 bg-success/10 text-success-light';
   if (type === 'C2I') return 'border-accent/35 bg-accent/10 text-accent-hover';
   return 'border-line bg-elevated text-ink';
 }
@@ -479,7 +479,7 @@ export default function Admin() {
           </p>
 
           {error && (
-            <div className="mt-4 rounded-lg border border-terracotta/35 bg-terracotta/10 px-3.5 py-2.5 text-xs text-terracotta-light">
+            <div className="mt-4 rounded-lg border border-danger/35 bg-danger/10 px-3.5 py-2.5 text-xs text-danger-light">
               {error}
             </div>
           )}
@@ -532,14 +532,14 @@ export default function Admin() {
       </div>
 
       {notice && (
-        <div className="flex items-center gap-2 rounded-lg border border-sage/30 bg-sage/10 px-4 py-3 text-sm text-sage-light">
+        <div className="flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-4 py-3 text-sm text-success-light">
           <CheckCircle2 size={16} />
           <span>{notice}</span>
         </div>
       )}
 
       {error && (
-        <div className="rounded-lg border border-terracotta/35 bg-terracotta/10 px-4 py-3 text-sm text-terracotta-light">
+        <div className="rounded-lg border border-danger/35 bg-danger/10 px-4 py-3 text-sm text-danger-light">
           {error}
         </div>
       )}
@@ -558,7 +558,7 @@ export default function Admin() {
             </div>
 
             {smmBalanceError ? (
-              <p className="text-xs leading-relaxed text-terracotta-light">{smmBalanceError}</p>
+              <p className="text-xs leading-relaxed text-danger-light">{smmBalanceError}</p>
             ) : (
               <div>
                 <p className="tabular-nums-mono text-3xl font-bold text-ink">
@@ -602,14 +602,14 @@ export default function Admin() {
           </div>
 
           {smmPricingNotice && (
-            <div className="mt-3 flex items-center gap-2 rounded-lg border border-sage/30 bg-sage/10 px-3 py-2 text-xs text-sage-light">
+            <div className="mt-3 flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success-light">
               <CheckCircle2 size={14} className="shrink-0" />
               <span>{smmPricingNotice}</span>
             </div>
           )}
 
           {smmPricingError && (
-            <div className="mt-3 rounded-lg border border-terracotta/35 bg-terracotta/10 px-3 py-2 text-xs text-terracotta-light">
+            <div className="mt-3 rounded-lg border border-danger/35 bg-danger/10 px-3 py-2 text-xs text-danger-light">
               {smmPricingError}
             </div>
           )}
@@ -724,7 +724,7 @@ export default function Admin() {
                           disabled={savingSmmPricing}
                           title={`Remove custom rate for #${serviceId}`}
                           aria-label={`Remove custom rate for #${serviceId}`}
-                          className="rounded-md p-1.5 text-terracotta-light transition-colors hover:bg-terracotta/15 disabled:opacity-50"
+                          className="rounded-md p-1.5 text-danger-light transition-colors hover:bg-danger/15 disabled:opacity-50"
                         >
                           <Trash2 size={13} />
                         </button>

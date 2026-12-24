@@ -32,7 +32,7 @@ function formatInt(value) {
 function statusBadgeClass(status) {
   const normalized = String(status || '').toLowerCase();
   if (normalized.includes('complete')) {
-    return 'border-sage/30 bg-sage/10 text-sage-light';
+    return 'border-success/30 bg-success/10 text-success-light';
   }
   if (
     normalized.includes('cancel') ||
@@ -40,7 +40,7 @@ function statusBadgeClass(status) {
     normalized.includes('fail') ||
     normalized.includes('error')
   ) {
-    return 'border-terracotta/35 bg-terracotta/10 text-terracotta-light';
+    return 'border-danger/35 bg-danger/10 text-danger-light';
   }
   return 'border-accent/35 bg-accent/10 text-accent-hover';
 }
@@ -263,7 +263,7 @@ export default function Smm() {
       </div>
 
       {servicesError && (
-        <div className="rounded-lg border border-terracotta/35 bg-terracotta/10 px-4 py-3 text-sm text-terracotta-light">
+        <div className="rounded-lg border border-danger/35 bg-danger/10 px-4 py-3 text-sm text-danger-light">
           {servicesError}
         </div>
       )}
@@ -281,7 +281,7 @@ export default function Smm() {
           </p>
 
           {orderResult && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sage/30 bg-sage/10 px-4 py-3 text-sm text-sage-light">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/30 bg-success/10 px-4 py-3 text-sm text-success-light">
               <div className="flex items-center gap-2">
                 <CheckCircle2 size={16} className="shrink-0" />
                 <span>
@@ -300,7 +300,7 @@ export default function Smm() {
           )}
 
           {orderError && (
-            <div className="mt-4 rounded-lg border border-terracotta/35 bg-terracotta/10 px-4 py-3 text-sm text-terracotta-light">
+            <div className="mt-4 rounded-lg border border-danger/35 bg-danger/10 px-4 py-3 text-sm text-danger-light">
               {orderError}
             </div>
           )}
@@ -328,7 +328,7 @@ export default function Smm() {
                       #{selectedService.service} — {selectedService.name}
                     </span>
                     {selectedService.refill && (
-                      <span className="shrink-0 rounded border border-sage/30 bg-sage/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sage-light">
+                      <span className="shrink-0 rounded border border-success/30 bg-success/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-success-light">
                         Refill
                       </span>
                     )}
@@ -455,7 +455,7 @@ export default function Smm() {
           </form>
 
           {statusError && (
-            <div className="mt-4 rounded-lg border border-terracotta/35 bg-terracotta/10 px-3.5 py-2.5 text-xs text-terracotta-light">
+            <div className="mt-4 rounded-lg border border-danger/35 bg-danger/10 px-3.5 py-2.5 text-xs text-danger-light">
               {statusError}
             </div>
           )}
@@ -602,7 +602,7 @@ export default function Smm() {
                       </td>
                       <td className="whitespace-nowrap px-5 py-3.5">
                         {service.refill ? (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-sage/30 bg-sage/10 px-2 py-0.5 text-xs font-medium text-sage-light">
+                          <span className="inline-flex items-center gap-1 rounded-md border border-success/30 bg-success/10 px-2 py-0.5 text-xs font-medium text-success-light">
                             <ShieldCheck size={12} />
                             Refill
                           </span>
