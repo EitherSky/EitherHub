@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Trash2,
   Wallet,
+  X,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useDataCache } from '../context/DataCacheContext.jsx';
@@ -27,6 +28,24 @@ const DEFAULT_FEATURED_RATES = [
   { key: 'reposts', label: 'Instagram Reposts', rate: 53 },
   { key: 'shares', label: 'Instagram Shares', rate: 3 },
 ];
+
+function createUniqueFeaturedKey(label, existingRates) {
+  const existingKeys = new Set(existingRates.map((item) => item.key));
+  const rawSlug = String(label || '')
+    .toLowerCase()
+    .replace(/^instagram\s+/i, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 34);
+  const base = rawSlug || `service-${Date.now().toString(36).slice(-6)}`;
+  if (!existingKeys.has(base)) return base;
+
+  let suffix = 2;
+  while (existingKeys.has(`${base}-${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base}-${suffix}`.slice(0, 40);
+}
 
 function fmtDisplay(value) {
   const num = Number(value);
@@ -107,12 +126,17 @@ export default function Admin() {
 
   // Featured Instagram Rates state
   const [featuredRates, setFeaturedRates] = useState(() =>
-    DEFAULT_FEATURED_RATES.map((item) => ({ ...item, rate: String(item.rate) }))
+    DEFAULT_FEATURED_RATES.map((item) => ({ ...item }))
   );
   const [loadingFeaturedRates, setLoadingFeaturedRates] = useState(false);
   const [savingFeaturedRates, setSavingFeaturedRates] = useState(false);
   const [featuredNotice, setFeaturedNotice] = useState('');
   const [featuredError, setFeaturedError] = useState('');
+  const [editingFeaturedKey, setEditingFeaturedKey] = useState('');
+  const [editFeaturedLabel, setEditFeaturedLabel] = useState('');
+  const [editFeaturedRate, setEditFeaturedRate] = useState('');
+  const [newFeaturedLabel, setNewFeaturedLabel] = useState('');
+  const [newFeaturedRate, setNewFeaturedRate] = useState('');
 
   function flashNotice(message) {
     setNotice(message);
@@ -141,6 +165,11 @@ export default function Admin() {
     setSmmPricingNotice('');
     setFeaturedError('');
     setFeaturedNotice('');
+    setEditingFeaturedKey('');
+    setEditFeaturedLabel('');
+    setEditFeaturedRate('');
+    setNewFeaturedLabel('');
+    setNewFeaturedRate('');
     if (message) setError(message);
   }
 
@@ -272,7 +301,7 @@ export default function Admin() {
     try {
       const data = await api.getSmmFeaturedRates();
       const list = Array.isArray(data?.rates) && data.rates.length > 0 ? data.rates : DEFAULT_FEATURED_RATES;
-      setFeaturedRates(list.map((item) => ({ key: item.key, label: item.label, rate: String(item.rate) })));
+      setFeaturedRates(list.map((item) => ({ key: item.key, label: item.label, rate: Number(item.rate) })));
     } catch (err) {
       setFeaturedError(err.message);
     } finally {
@@ -280,40 +309,99 @@ export default function Admin() {
     }
   }, []);
 
-  function handleFeaturedRateChange(key, value) {
-    setFeaturedRates((prev) => prev.map((item) => (item.key === key ? { ...item, rate: value } : item)));
-  }
-
-  async function handleSaveFeaturedRates(e) {
-    e.preventDefault();
-    setFeaturedError('');
-
-    const payload = [];
-    for (const item of featuredRates) {
-      const parsed = Number(item.rate);
-      if (item.rate === '' || !Number.isFinite(parsed) || parsed < 0) {
-        setFeaturedError(`Rate for ${item.label} must be a non-negative number.`);
-        return;
-      }
-      payload.push({
-        key: item.key,
-        label: item.label,
-        rate: Number(parsed.toFixed(4)),
-      });
-    }
-
+  async function persistFeaturedRates(nextRates, successMessage) {
     setSavingFeaturedRates(true);
+    setFeaturedError('');
     try {
-      const updated = await api.updateSmmFeaturedRates(adminKeyRef.current, payload);
-      const nextList = Array.isArray(updated?.rates) ? updated.rates : payload;
-      setFeaturedRates(nextList.map((item) => ({ key: item.key, label: item.label, rate: String(item.rate) })));
+      const updated = await api.updateSmmFeaturedRates(adminKeyRef.current, nextRates);
+      const nextList = Array.isArray(updated?.rates) ? updated.rates : nextRates;
+      setFeaturedRates(nextList.map((item) => ({ key: item.key, label: item.label, rate: Number(item.rate) })));
       cache.invalidate('smmFeaturedRates');
       cache.setSmmFeaturedRates(nextList);
-      flashFeaturedNotice('Featured Instagram rates saved.');
+      flashFeaturedNotice(successMessage);
+      return true;
     } catch (err) {
       if (!handleUnauthorized(err)) setFeaturedError(err.message);
+      return false;
     } finally {
       setSavingFeaturedRates(false);
+    }
+  }
+
+  function handleStartEditFeatured(item) {
+    setFeaturedError('');
+    setEditingFeaturedKey(item.key);
+    setEditFeaturedLabel(item.label);
+    setEditFeaturedRate(String(item.rate));
+  }
+
+  function handleCancelEditFeatured() {
+    setEditingFeaturedKey('');
+    setEditFeaturedLabel('');
+    setEditFeaturedRate('');
+  }
+
+  async function handleSaveEditFeatured(e, key) {
+    e.preventDefault();
+    const label = editFeaturedLabel.trim();
+    const parsedRate = Number(editFeaturedRate);
+    if (!label || label.length > 80) {
+      setFeaturedError('Service name must be between 1 and 80 characters.');
+      return;
+    }
+    if (editFeaturedRate === '' || !Number.isFinite(parsedRate) || parsedRate < 0) {
+      setFeaturedError('Rate must be a non-negative number.');
+      return;
+    }
+
+    const nextRates = featuredRates.map((item) =>
+      item.key === key ? { key: item.key, label, rate: Number(parsedRate.toFixed(4)) } : item
+    );
+    const saved = await persistFeaturedRates(nextRates, `Saved "${label}" (₹${Number(parsedRate.toFixed(4))} / 1K).`);
+    if (saved) {
+      handleCancelEditFeatured();
+    }
+  }
+
+  async function handleAddFeaturedRate(e) {
+    e.preventDefault();
+    const label = newFeaturedLabel.trim();
+    const parsedRate = Number(newFeaturedRate);
+    if (!label || label.length > 80) {
+      setFeaturedError('Service name must be between 1 and 80 characters.');
+      return;
+    }
+    if (newFeaturedRate === '' || !Number.isFinite(parsedRate) || parsedRate < 0) {
+      setFeaturedError('Rate must be a non-negative number.');
+      return;
+    }
+    if (featuredRates.length >= 50) {
+      setFeaturedError('A maximum of 50 featured services is supported.');
+      return;
+    }
+
+    const key = createUniqueFeaturedKey(label, featuredRates);
+    const nextRates = [
+      ...featuredRates,
+      { key, label, rate: Number(parsedRate.toFixed(4)) },
+    ];
+    const saved = await persistFeaturedRates(nextRates, `Added "${label}" (₹${Number(parsedRate.toFixed(4))} / 1K).`);
+    if (saved) {
+      setNewFeaturedLabel('');
+      setNewFeaturedRate('');
+    }
+  }
+
+  async function handleDeleteFeaturedRate(item) {
+    if (featuredRates.length <= 1) {
+      setFeaturedError('Keep at least one featured service.');
+      return;
+    }
+
+    const nextRates = featuredRates.filter((entry) => entry.key !== item.key);
+    const saved = await persistFeaturedRates(nextRates, `Removed "${item.label}".`);
+    if (saved && editingFeaturedKey === item.key) {
+      handleCancelEditFeatured();
     }
   }
 
@@ -840,12 +928,12 @@ export default function Admin() {
           <div>
             <h2 className="text-lg font-semibold text-ink">Featured Instagram Rates (₹ / 1K)</h2>
             <p className="mt-0.5 text-xs text-ink-muted">
-              Displayed at the top of <code className="rounded border border-line bg-elevated px-1 py-0.5 text-[11px] text-ink">/smm</code>. Changes save to MongoDB and update immediately.
+              Displayed at the top of <code className="rounded border border-line bg-elevated px-1 py-0.5 text-[11px] text-ink">/smm</code>. Edit inline, add, or remove services — synced live via MongoDB.
             </p>
           </div>
-          {loadingFeaturedRates && (
-            <span className="text-xs text-ink-muted">Loading…</span>
-          )}
+          <span className="tabular-nums-mono text-xs text-ink-muted">
+            {loadingFeaturedRates ? 'Loading…' : `${featuredRates.length} ${featuredRates.length === 1 ? 'service' : 'services'}`}
+          </span>
         </div>
 
         {featuredNotice && (
@@ -861,46 +949,167 @@ export default function Admin() {
           </div>
         )}
 
-        <form onSubmit={handleSaveFeaturedRates} className="mt-4 space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {featuredRates.map((item) => (
-              <div key={item.key}>
-                <label
-                  htmlFor={`featured-rate-${item.key}`}
-                  className="mb-1.5 block text-xs font-medium text-ink-muted"
+        {/* Inline Editable Service Rows */}
+        <div className="mt-4 space-y-2">
+          {featuredRates.map((item) => {
+            const isEditing = editingFeaturedKey === item.key;
+
+            if (isEditing) {
+              return (
+                <form
+                  key={item.key}
+                  onSubmit={(e) => handleSaveEditFeatured(e, item.key)}
+                  className="surface-subtle grid gap-2.5 border-accent/60 p-3 sm:grid-cols-[1fr_140px_auto] sm:items-center"
                 >
-                  {item.label}
-                </label>
-                <div className="relative">
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted">
-                    ₹
-                  </span>
                   <input
-                    id={`featured-rate-${item.key}`}
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={item.rate}
-                    onChange={(e) => handleFeaturedRateChange(item.key, e.target.value)}
-                    className="field-input tabular-nums-mono pl-7 pr-10 py-2 text-sm"
+                    id={`edit-featured-label-${item.key}`}
+                    type="text"
+                    maxLength={80}
+                    value={editFeaturedLabel}
+                    onChange={(e) => setEditFeaturedLabel(e.target.value)}
+                    placeholder="Service name"
+                    aria-label="Edit service name"
+                    className="field-input py-1.5 text-sm"
                     required
                   />
-                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-ink-muted">
-                    /1K
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted">
+                      ₹
+                    </span>
+                    <input
+                      id={`edit-featured-rate-${item.key}`}
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={editFeaturedRate}
+                      onChange={(e) => setEditFeaturedRate(e.target.value)}
+                      placeholder="0"
+                      aria-label={`Edit rate for ${item.label}`}
+                      className="field-input tabular-nums-mono py-1.5 pl-7 pr-9 text-sm"
+                      required
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-ink-muted">
+                      /1K
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      id={`save-featured-${item.key}`}
+                      type="submit"
+                      disabled={savingFeaturedRates}
+                      className="btn-primary flex-1 px-3 py-1.5 text-xs sm:flex-none"
+                    >
+                      <Save size={13} />
+                      <span>{savingFeaturedRates ? 'Saving…' : 'Save'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelEditFeatured}
+                      disabled={savingFeaturedRates}
+                      title="Cancel edit"
+                      aria-label="Cancel edit"
+                      className="rounded-lg border border-line bg-surface p-1.5 text-ink-muted transition-colors hover:bg-elevated hover:text-ink disabled:opacity-50"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                </form>
+              );
+            }
+
+            return (
+              <div
+                key={item.key}
+                className="surface-subtle flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
+              >
+                <div className="flex min-w-0 flex-1 items-center justify-between gap-3 sm:justify-start">
+                  <span className="truncate text-sm font-medium text-ink">{item.label}</span>
+                  <span className="tabular-nums-mono shrink-0 rounded-md border border-line bg-surface px-2 py-0.5 text-xs font-semibold text-ink">
+                    ₹{item.rate}
+                    <span className="ml-0.5 font-normal text-ink-muted">/1K</span>
                   </span>
                 </div>
-              </div>
-            ))}
-          </div>
 
+                <div className="flex items-center gap-1.5">
+                  <button
+                    id={`edit-featured-btn-${item.key}`}
+                    type="button"
+                    onClick={() => handleStartEditFeatured(item)}
+                    disabled={savingFeaturedRates || loadingFeaturedRates}
+                    className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-elevated disabled:opacity-50"
+                  >
+                    <Pencil size={12} />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    id={`delete-featured-btn-${item.key}`}
+                    type="button"
+                    onClick={() => handleDeleteFeaturedRate(item)}
+                    disabled={savingFeaturedRates || loadingFeaturedRates || featuredRates.length <= 1}
+                    title={`Delete ${item.label}`}
+                    aria-label={`Delete ${item.label}`}
+                    className="rounded-md border border-danger/30 bg-danger/10 p-1.5 text-danger-light transition-colors hover:bg-danger/20 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Add New Featured Service */}
+        <form
+          onSubmit={handleAddFeaturedRate}
+          className="mt-4 grid gap-2.5 border-t border-line pt-4 sm:grid-cols-[1fr_160px_auto] sm:items-end"
+        >
+          <div>
+            <label htmlFor="new-featured-label" className="mb-1.5 block text-xs font-medium text-ink-muted">
+              New Service Name
+            </label>
+            <input
+              id="new-featured-label"
+              type="text"
+              maxLength={80}
+              value={newFeaturedLabel}
+              onChange={(e) => setNewFeaturedLabel(e.target.value)}
+              placeholder="e.g. Instagram Story Views"
+              className="field-input py-2 text-sm"
+              required
+            />
+          </div>
+          <div>
+            <label htmlFor="new-featured-rate" className="mb-1.5 block text-xs font-medium text-ink-muted">
+              Rate (₹ / 1K)
+            </label>
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted">
+                ₹
+              </span>
+              <input
+                id="new-featured-rate"
+                type="number"
+                min="0"
+                step="any"
+                value={newFeaturedRate}
+                onChange={(e) => setNewFeaturedRate(e.target.value)}
+                placeholder="15"
+                className="field-input tabular-nums-mono py-2 pl-7 pr-9 text-sm"
+                required
+              />
+              <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-ink-muted">
+                /1K
+              </span>
+            </div>
+          </div>
           <button
-            id="save-featured-rates-btn"
+            id="add-featured-rate-btn"
             type="submit"
             disabled={savingFeaturedRates || loadingFeaturedRates}
-            className="btn-primary"
+            className="btn-primary shrink-0 py-2"
           >
-            <Save size={15} />
-            <span>{savingFeaturedRates ? 'Saving…' : 'Save Featured Rates'}</span>
+            <Plus size={15} />
+            <span>Add Service</span>
           </button>
         </form>
       </section>
