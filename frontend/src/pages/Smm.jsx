@@ -1,7 +1,8 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { Calculator, RefreshCw } from 'lucide-react';
+import { Calculator, RefreshCw, X, Zap } from 'lucide-react';
 import { api } from '../api.js';
 import { useDataCache } from '../context/DataCacheContext.jsx';
+import { evaluateExpression } from '../utils/parseExpression.js';
 
 const DEFAULT_FEATURED_RATES = [
   { key: 'followers', label: 'Instagram Followers', rate: 57 },
@@ -14,6 +15,7 @@ const DEFAULT_FEATURED_RATES = [
 ];
 
 const QUANTITY_PRESETS = [500, 1000, 2500, 5000, 10000];
+const SMM_QUICK_REGEX = /^([^\d+-]+?)(?:\s*[:=]\s*|\s+)([+-]?\s*(?:\d|\.\d)[0-9+\-.\s]*)$/;
 
 function formatRate(value) {
   const num = Number(value);
@@ -31,6 +33,136 @@ function formatCost(value) {
     minimumFractionDigits: Number.isInteger(num) ? 0 : 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+function formatPreviewCost(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '—';
+  return `₹${num.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function normalizeToken(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\b(instagram|insta|ig)\b/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function stripPlural(word) {
+  return word.length > 3 && word.endsWith('s') ? word.slice(0, -1) : word;
+}
+
+function matchFeaturedService(keyword, rates) {
+  const cleaned = normalizeToken(keyword);
+  if (!cleaned || !Array.isArray(rates) || rates.length === 0) return null;
+
+  const singular = stripPlural(cleaned);
+
+  const exactKey = rates.find((item) => {
+    const k = normalizeToken(item.key);
+    return k === cleaned || stripPlural(k) === singular;
+  });
+  if (exactKey) return exactKey;
+
+  const exactLabel = rates.find((item) => {
+    const l = normalizeToken(item.label);
+    return l === cleaned || stripPlural(l) === singular;
+  });
+  if (exactLabel) return exactLabel;
+
+  const prefixMatch = rates.find((item) => {
+    const k = normalizeToken(item.key);
+    const l = normalizeToken(item.label);
+    return (
+      k.startsWith(cleaned) ||
+      l.startsWith(cleaned) ||
+      k.startsWith(singular) ||
+      l.startsWith(singular)
+    );
+  });
+  if (prefixMatch) return prefixMatch;
+
+  return (
+    rates.find((item) => {
+      const k = normalizeToken(item.key);
+      const l = normalizeToken(item.label);
+      return (
+        (k && (k.includes(cleaned) || cleaned.includes(k))) ||
+        (l && (l.includes(cleaned) || cleaned.includes(l)))
+      );
+    }) || null
+  );
+}
+
+function parseSmmQuickPaste(raw, rates) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return null;
+
+  const match = SMM_QUICK_REGEX.exec(trimmed);
+  if (!match) {
+    return {
+      valid: false,
+      partial: false,
+      service: null,
+      quantity: null,
+      cost: null,
+      error: 'Use format: followers 1000+500',
+    };
+  }
+
+  const keyword = match[1].trim();
+  const expr = match[2].trim();
+  const service = matchFeaturedService(keyword, rates);
+
+  if (!service) {
+    return {
+      valid: false,
+      partial: false,
+      service: null,
+      quantity: null,
+      cost: null,
+      error: `No matching service found for "${keyword}".`,
+    };
+  }
+
+  const parsed = evaluateExpression(expr);
+  if (!parsed.valid && !parsed.partial) {
+    return {
+      valid: false,
+      partial: false,
+      service,
+      quantity: null,
+      cost: null,
+      error: parsed.error,
+    };
+  }
+
+  if (parsed.total !== null && parsed.total <= 0) {
+    return {
+      valid: false,
+      partial: parsed.partial,
+      service,
+      quantity: parsed.total,
+      cost: null,
+      error: parsed.partial ? parsed.error : 'Quantity must be greater than 0.',
+    };
+  }
+
+  const qty = parsed.total;
+  const cost = qty !== null ? (qty / 1000) * Number(service.rate) : null;
+
+  return {
+    valid: parsed.valid,
+    partial: parsed.partial,
+    service,
+    quantity: qty,
+    cost,
+    error: parsed.error,
+  };
 }
 
 const FeaturedRateCard = memo(function FeaturedRateCard({ item, isSelected, onSelect }) {
@@ -61,7 +193,8 @@ export default function Smm() {
   const [loading, setLoading] = useState(() => !cache.getSmmFeaturedRates());
   const [error, setError] = useState('');
 
-  // Cost calculator state
+  // Cost calculator & quick paste state
+  const [quickPaste, setQuickPaste] = useState('');
   const [selectedKey, setSelectedKey] = useState(() => initialRates[0]?.key || '');
   const [quantity, setQuantity] = useState('1000');
 
@@ -109,6 +242,20 @@ export default function Smm() {
     setSelectedKey(key);
   }, []);
 
+  const quickPreview = useMemo(
+    () => parseSmmQuickPaste(quickPaste, rates),
+    [quickPaste, rates]
+  );
+
+  function handleQuickPasteChange(value) {
+    setQuickPaste(value);
+    const parsed = parseSmmQuickPaste(value, rates);
+    if (parsed?.valid && parsed.service && parsed.quantity > 0) {
+      setSelectedKey(parsed.service.key);
+      setQuantity(String(parsed.quantity));
+    }
+  }
+
   const selectedService = useMemo(() => {
     return rates.find((item) => item.key === selectedKey) || rates[0] || null;
   }, [rates, selectedKey]);
@@ -152,6 +299,68 @@ export default function Smm() {
           {error}
         </div>
       )}
+
+      {/* Quick Paste */}
+      <section className="surface-panel p-4 sm:p-5" aria-label="Quick paste SMM calculator">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <label
+            htmlFor="smm-quick-paste"
+            className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted"
+          >
+            <Zap size={13} className="text-ink" />
+            <span>Quick Paste</span>
+          </label>
+          <span className="text-[11px] text-ink-muted">
+            e.g. followers 1000+500
+          </span>
+        </div>
+
+        <div className="relative">
+          <input
+            id="smm-quick-paste"
+            type="text"
+            value={quickPaste}
+            onChange={(e) => handleQuickPasteChange(e.target.value)}
+            placeholder="followers 1000+500, likes 5000, views 10000"
+            autoComplete="off"
+            spellCheck={false}
+            className="field-input h-[42px] pr-9 text-sm"
+          />
+          {quickPaste && (
+            <button
+              type="button"
+              onClick={() => setQuickPaste('')}
+              aria-label="Clear quick paste"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:bg-elevated hover:text-ink"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+
+        {quickPreview && (
+          <div className="mt-2 min-h-[20px] text-xs">
+            {quickPreview.service && quickPreview.quantity !== null && quickPreview.cost !== null ? (
+              <p className="tabular-nums-mono text-ink-muted">
+                <span className="font-medium text-ink">{quickPreview.service.label}</span>
+                {' × '}
+                <span>{quickPreview.quantity.toLocaleString('en-IN')}</span>
+                {' → '}
+                <span className="font-semibold text-success-light">
+                  {formatPreviewCost(quickPreview.cost)}
+                </span>
+                {quickPreview.partial && (
+                  <span className="ml-2 font-sans text-ink-muted">
+                    (keep typing after + / -)
+                  </span>
+                )}
+              </p>
+            ) : (
+              <p className="text-danger-light">{quickPreview.error}</p>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Featured Instagram Rates Grid */}
       <section className="surface-panel p-5" aria-label="Featured Instagram rates">

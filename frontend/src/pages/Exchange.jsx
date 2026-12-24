@@ -6,12 +6,17 @@ import {
   MessageSquareQuote,
   ReceiptText,
   RefreshCw,
+  X,
+  Zap,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useDataCache } from '../context/DataCacheContext.jsx';
+import { evaluateExpression } from '../utils/parseExpression.js';
 
 const COINS = ['LTC', 'USDT', 'BTC', 'SOL'];
 const DISCORD_USER_ID = '1130089558734803025';
+const EXCHANGE_PREFIX_REGEX = /^(i2c|c2i|c2c)(?:\s*[:=]\s*|\s+)(.+)$/i;
+const EXCHANGE_MODE_ONLY_REGEX = /^(i2c|c2i|c2c)$/i;
 
 const TABS = [
   { id: 'I2C', label: 'I2C (INR → Crypto)' },
@@ -39,6 +44,65 @@ function fmtDisplay(value, decimals = 2) {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
+}
+
+function formatQuickAmount(mode, value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '';
+  const abs = Math.abs(num);
+  const formatted = abs.toLocaleString('en-IN', {
+    minimumFractionDigits: Number.isInteger(abs) ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+  const sign = num < 0 ? '-' : '';
+  const symbol = mode === 'I2C' ? '₹' : '$';
+  return `${sign}${symbol}${formatted}`;
+}
+
+function parseExchangeQuickPaste(raw, currentTab) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return null;
+
+  if (EXCHANGE_MODE_ONLY_REGEX.test(trimmed)) {
+    const mode = trimmed.toUpperCase();
+    return {
+      valid: false,
+      partial: true,
+      hasPrefix: true,
+      mode,
+      total: null,
+      error: `Add an amount, e.g. ${mode.toLowerCase()} ${mode === 'I2C' ? '5000' : '50'}`,
+    };
+  }
+
+  const prefixMatch = EXCHANGE_PREFIX_REGEX.exec(trimmed);
+  const hasPrefix = Boolean(prefixMatch);
+  const mode = hasPrefix ? prefixMatch[1].toUpperCase() : currentTab;
+  const expr = hasPrefix ? prefixMatch[2].trim() : trimmed;
+  const parsed = evaluateExpression(expr);
+
+  if (!parsed.valid && !parsed.partial) {
+    return { valid: false, partial: false, hasPrefix, mode, total: null, error: parsed.error };
+  }
+  if (parsed.total !== null && parsed.total < 0) {
+    return {
+      valid: false,
+      partial: false,
+      hasPrefix,
+      mode,
+      total: parsed.total,
+      error: 'Amount cannot be negative.',
+    };
+  }
+
+  return {
+    valid: parsed.valid,
+    partial: parsed.partial,
+    hasPrefix,
+    mode,
+    total: parsed.total,
+    error: parsed.error,
+  };
 }
 
 async function copyText(text) {
@@ -143,6 +207,7 @@ export default function Exchange() {
   }, [c2cInUsd]);
 
   const [copiedKey, setCopiedKey] = useState('');
+  const [quickPaste, setQuickPaste] = useState('');
 
   const applyRates = useCallback((rateData) => {
     setRates(rateData);
@@ -264,6 +329,32 @@ export default function Exchange() {
     setC2cInUsd(fmt(num / factor, 2));
   }
 
+  const quickPreview = useMemo(
+    () => parseExchangeQuickPaste(quickPaste, tab),
+    [quickPaste, tab]
+  );
+
+  function handleQuickPasteChange(value) {
+    setQuickPaste(value);
+    const parsed = parseExchangeQuickPaste(value, tab);
+    if (!parsed || !parsed.valid || parsed.total === null || parsed.total < 0) {
+      return;
+    }
+
+    const valStr = String(parsed.total);
+    if (parsed.hasPrefix) {
+      setTab(parsed.mode);
+    }
+
+    if (parsed.mode === 'I2C') {
+      handleI2cInrChange(valStr);
+    } else if (parsed.mode === 'C2I') {
+      handleC2iUsdChange(valStr);
+    } else {
+      handleC2cInChange(valStr);
+    }
+  }
+
   function handleC2cSwap() {
     setC2cFrom(c2cTo);
     setC2cTo(c2cFrom);
@@ -378,6 +469,68 @@ export default function Exchange() {
       {/* Calculator + Slip Preview */}
       <div className="grid gap-6 lg:grid-cols-5">
         <section className="surface-panel p-5 sm:p-6 lg:col-span-3">
+          {/* Quick Paste */}
+          <div className="mb-4">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="exchange-quick-paste"
+                className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted"
+              >
+                <Zap size={13} className="text-ink" />
+                <span>Quick Paste</span>
+              </label>
+              <span className="text-[11px] text-ink-muted">
+                e.g. i2c 1000+2500
+              </span>
+            </div>
+
+            <div className="relative">
+              <input
+                id="exchange-quick-paste"
+                type="text"
+                value={quickPaste}
+                onChange={(e) => handleQuickPasteChange(e.target.value)}
+                placeholder="i2c 5000, c2i 20+30, c2c 50+50, or 500+1200-200"
+                autoComplete="off"
+                spellCheck={false}
+                className="field-input h-[42px] pr-9 text-sm"
+              />
+              {quickPaste && (
+                <button
+                  type="button"
+                  onClick={() => setQuickPaste('')}
+                  aria-label="Clear quick paste"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:bg-elevated hover:text-ink"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            {quickPreview && (
+              <div className="mt-1.5 min-h-[18px] text-xs">
+                {quickPreview.total !== null && (quickPreview.valid || quickPreview.partial) ? (
+                  <p className="tabular-nums-mono text-ink-muted">
+                    <span className="font-semibold text-ink">{quickPreview.mode}</span>
+                    {' → '}
+                    <span className="font-semibold text-success-light">
+                      {formatQuickAmount(quickPreview.mode, quickPreview.total)}
+                    </span>
+                    {quickPreview.partial && (
+                      <span className="ml-2 font-sans text-ink-muted">
+                        (keep typing after + / -)
+                      </span>
+                    )}
+                  </p>
+                ) : (
+                  <p className={quickPreview.partial ? 'text-ink-muted' : 'text-danger-light'}>
+                    {quickPreview.error}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Mode Tabs */}
           <div className="grid grid-cols-3 gap-1 rounded-lg border border-line bg-canvas p-1">
             {TABS.map(({ id, label }) => {
