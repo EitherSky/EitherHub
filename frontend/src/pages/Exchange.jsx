@@ -56,9 +56,9 @@ async function copyText(text) {
 }
 
 function typeBadgeClass(type) {
-  if (type === 'I2C') return 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300';
-  if (type === 'C2I') return 'border-cyan-500/30 bg-cyan-500/15 text-cyan-300';
-  return 'border-slate-500/30 bg-slate-500/15 text-slate-200';
+  if (type === 'I2C') return 'border-sage/30 bg-sage/10 text-sage-light';
+  if (type === 'C2I') return 'border-accent/35 bg-accent/10 text-accent-hover';
+  return 'border-line bg-elevated text-ink';
 }
 
 export default function Exchange() {
@@ -286,10 +286,10 @@ export default function Exchange() {
     <div className="space-y-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+          <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
             Exchange Calculator
           </h1>
-          <p className="mt-1 text-sm text-slate-400">
+          <p className="mt-1 text-sm text-ink-muted">
             Two-way live quotes with instant trade slips and Discord vouch formatting.
           </p>
         </div>
@@ -307,16 +307,16 @@ export default function Exchange() {
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+        <div className="rounded-lg border border-terracotta/35 bg-terracotta/10 px-4 py-3 text-sm text-terracotta-light">
           {error}
         </div>
       )}
 
       {/* Calculator + Slip Preview */}
       <div className="grid gap-6 lg:grid-cols-5">
-        <section className="glass-panel p-5 sm:p-6 lg:col-span-3">
+        <section className="surface-panel p-5 sm:p-6 lg:col-span-3">
           {/* Mode Tabs */}
-          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-slate-950/60 p-1">
+          <div className="grid grid-cols-3 gap-1 rounded-lg border border-line bg-canvas p-1">
             {TABS.map(({ id, label }) => {
               const active = tab === id;
               return (
@@ -325,14 +325,14 @@ export default function Exchange() {
                   id={`tab-${id.toLowerCase()}`}
                   type="button"
                   onClick={() => setTab(id)}
-                  className={`rounded-lg px-2 py-2.5 text-xs font-semibold transition sm:text-sm ${
+                  className={`whitespace-nowrap rounded-md px-2 py-2.5 text-xs font-semibold transition-colors sm:text-sm ${
                     active
-                      ? 'bg-gradient-to-r from-emerald-500/25 to-cyan-500/25 text-white ring-1 ring-emerald-400/40'
-                      : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
+                      ? 'bg-accent text-canvas'
+                      : 'text-ink-muted hover:bg-elevated hover:text-ink'
                   }`}
                 >
-                  <span className="sm:hidden">{id}</span>
-                  <span className="hidden sm:inline">{label}</span>
+                  <span className="sm:hidden lg:inline">{id}</span>
+                  <span className="hidden sm:inline lg:hidden">{label}</span>
                 </button>
               );
             })}
@@ -341,20 +341,20 @@ export default function Exchange() {
           {/* I2C Tab */}
           {tab === 'I2C' && (
             <div className="mt-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
                 <span>Active I2C Rate</span>
-                <span className="tabular-nums-mono rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-300">
+                <span className="tabular-nums-mono rounded-md border border-sage/30 bg-sage/10 px-2.5 py-1 font-medium text-sage-light">
                   ₹{rates.i2cRate} / $1
                 </span>
               </div>
 
               <div className="space-y-4">
                 <div>
-                  <label htmlFor="i2c-inr" className="mb-1.5 block text-xs font-medium text-slate-300">
+                  <label htmlFor="i2c-inr" className="mb-1.5 block text-xs font-medium text-ink-muted">
                     You Send (INR)
                   </label>
                   <div className="relative">
-                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
                       ₹
                     </span>
                     <input
@@ -364,7 +364,7 @@ export default function Exchange() {
                       step="any"
                       value={i2cInr}
                       onChange={(e) => handleI2cInrChange(e.target.value)}
-                      className="glass-input tabular-nums-mono pl-8 text-base"
+                      className="field-input tabular-nums-mono pl-8 text-base"
                       placeholder="10500"
                     />
                   </div>
@@ -374,7 +374,7 @@ export default function Exchange() {
                         key={preset}
                         type="button"
                         onClick={() => handleI2cInrChange(String(preset))}
-                        className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-300 transition hover:border-emerald-400/40 hover:text-white"
+                        className="rounded-md border border-line bg-canvas px-2.5 py-1 text-xs text-ink-muted transition-colors hover:border-accent/60 hover:bg-elevated hover:text-ink"
                       >
                         ₹{preset.toLocaleString('en-IN')}
                       </button>
@@ -384,11 +384,11 @@ export default function Exchange() {
 
                 <div className="grid gap-3 sm:grid-cols-[1fr_130px]">
                   <div>
-                    <label htmlFor="i2c-usd" className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label htmlFor="i2c-usd" className="mb-1.5 block text-xs font-medium text-ink-muted">
                       You Receive (USD Value)
                     </label>
                     <div className="relative">
-                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
                         $
                       </span>
                       <input
@@ -398,23 +398,23 @@ export default function Exchange() {
                         step="any"
                         value={i2cUsd}
                         onChange={(e) => handleI2cUsdChange(e.target.value)}
-                        className="glass-input tabular-nums-mono pl-8 text-base"
+                        className="field-input tabular-nums-mono pl-8 text-base"
                         placeholder="100"
                       />
                     </div>
                   </div>
                   <div>
-                    <label htmlFor="i2c-coin" className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label htmlFor="i2c-coin" className="mb-1.5 block text-xs font-medium text-ink-muted">
                       Asset
                     </label>
                     <select
                       id="i2c-coin"
                       value={i2cCoin}
                       onChange={(e) => setI2cCoin(e.target.value)}
-                      className="glass-input h-[46px]"
+                      className="field-input h-[46px]"
                     >
                       {COINS.map((coin) => (
-                        <option key={coin} value={coin} className="bg-slate-900 text-slate-100">
+                        <option key={coin} value={coin} className="bg-surface text-ink">
                           {coin}
                         </option>
                       ))}
@@ -428,9 +428,9 @@ export default function Exchange() {
           {/* C2I Tab */}
           {tab === 'C2I' && (
             <div className="mt-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
                 <span>Active C2I Rate</span>
-                <span className="tabular-nums-mono rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-1 font-medium text-cyan-300">
+                <span className="tabular-nums-mono rounded-md border border-accent/35 bg-accent/10 px-2.5 py-1 font-medium text-accent-hover">
                   ₹{rates.c2iRate} / $1
                 </span>
               </div>
@@ -438,11 +438,11 @@ export default function Exchange() {
               <div className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-[1fr_130px]">
                   <div>
-                    <label htmlFor="c2i-usd" className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label htmlFor="c2i-usd" className="mb-1.5 block text-xs font-medium text-ink-muted">
                       You Send (USD Value)
                     </label>
                     <div className="relative">
-                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
                         $
                       </span>
                       <input
@@ -452,23 +452,23 @@ export default function Exchange() {
                         step="any"
                         value={c2iUsd}
                         onChange={(e) => handleC2iUsdChange(e.target.value)}
-                        className="glass-input tabular-nums-mono pl-8 text-base"
+                        className="field-input tabular-nums-mono pl-8 text-base"
                         placeholder="100"
                       />
                     </div>
                   </div>
                   <div>
-                    <label htmlFor="c2i-coin" className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label htmlFor="c2i-coin" className="mb-1.5 block text-xs font-medium text-ink-muted">
                       Asset
                     </label>
                     <select
                       id="c2i-coin"
                       value={c2iCoin}
                       onChange={(e) => setC2iCoin(e.target.value)}
-                      className="glass-input h-[46px]"
+                      className="field-input h-[46px]"
                     >
                       {COINS.map((coin) => (
-                        <option key={coin} value={coin} className="bg-slate-900 text-slate-100">
+                        <option key={coin} value={coin} className="bg-surface text-ink">
                           {coin}
                         </option>
                       ))}
@@ -482,7 +482,7 @@ export default function Exchange() {
                       key={preset}
                       type="button"
                       onClick={() => handleC2iUsdChange(String(preset))}
-                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-300 transition hover:border-cyan-400/40 hover:text-white"
+                      className="rounded-md border border-line bg-canvas px-2.5 py-1 text-xs text-ink-muted transition-colors hover:border-accent/60 hover:bg-elevated hover:text-ink"
                     >
                       ${preset}
                     </button>
@@ -490,11 +490,11 @@ export default function Exchange() {
                 </div>
 
                 <div>
-                  <label htmlFor="c2i-inr" className="mb-1.5 block text-xs font-medium text-slate-300">
+                  <label htmlFor="c2i-inr" className="mb-1.5 block text-xs font-medium text-ink-muted">
                     You Receive (INR)
                   </label>
                   <div className="relative">
-                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
                       ₹
                     </span>
                     <input
@@ -504,7 +504,7 @@ export default function Exchange() {
                       step="any"
                       value={c2iInr}
                       onChange={(e) => handleC2iInrChange(e.target.value)}
-                      className="glass-input tabular-nums-mono pl-8 text-base"
+                      className="field-input tabular-nums-mono pl-8 text-base"
                       placeholder="10200"
                     />
                   </div>
@@ -516,26 +516,26 @@ export default function Exchange() {
           {/* C2C Tab */}
           {tab === 'C2C' && (
             <div className="mt-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
                 <span>Swap Fee &amp; Base Market Rate</span>
-                <span className="tabular-nums-mono rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 font-medium text-slate-200">
+                <span className="tabular-nums-mono rounded-md border border-line bg-elevated px-2.5 py-1 font-medium text-ink">
                   {rates.c2cFeePercent}% Fee · Base ₹{rates.baseMarketRate}/$
                 </span>
               </div>
 
               <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto_1fr]">
                 <div>
-                  <label htmlFor="c2c-from" className="mb-1.5 block text-xs font-medium text-slate-300">
+                  <label htmlFor="c2c-from" className="mb-1.5 block text-xs font-medium text-ink-muted">
                     From Coin
                   </label>
                   <select
                     id="c2c-from"
                     value={c2cFrom}
                     onChange={(e) => handleC2cFromChange(e.target.value)}
-                    className="glass-input h-[46px]"
+                    className="field-input h-[46px]"
                   >
                     {COINS.map((coin) => (
-                      <option key={coin} value={coin} className="bg-slate-900 text-slate-100">
+                      <option key={coin} value={coin} className="bg-surface text-ink">
                         {coin}
                       </option>
                     ))}
@@ -548,23 +548,23 @@ export default function Exchange() {
                   onClick={handleC2cSwap}
                   title="Swap coins"
                   aria-label="Swap source and destination coins"
-                  className="flex h-[46px] w-full items-center justify-center rounded-xl border border-white/15 bg-white/5 px-3 text-emerald-300 transition hover:border-emerald-400/50 hover:bg-emerald-500/15 sm:w-[46px]"
+                  className="flex h-[46px] w-full items-center justify-center rounded-lg border border-line bg-canvas px-3 text-accent transition-colors hover:border-accent/60 hover:bg-elevated sm:w-[46px]"
                 >
                   <ArrowLeftRight size={18} />
                 </button>
 
                 <div>
-                  <label htmlFor="c2c-to" className="mb-1.5 block text-xs font-medium text-slate-300">
+                  <label htmlFor="c2c-to" className="mb-1.5 block text-xs font-medium text-ink-muted">
                     To Coin
                   </label>
                   <select
                     id="c2c-to"
                     value={c2cTo}
                     onChange={(e) => handleC2cToChange(e.target.value)}
-                    className="glass-input h-[46px]"
+                    className="field-input h-[46px]"
                   >
                     {COINS.map((coin) => (
-                      <option key={coin} value={coin} className="bg-slate-900 text-slate-100">
+                      <option key={coin} value={coin} className="bg-surface text-ink">
                         {coin}
                       </option>
                     ))}
@@ -574,11 +574,11 @@ export default function Exchange() {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="c2c-in" className="mb-1.5 block text-xs font-medium text-slate-300">
+                  <label htmlFor="c2c-in" className="mb-1.5 block text-xs font-medium text-ink-muted">
                     You Send ({c2cFrom} in USD)
                   </label>
                   <div className="relative">
-                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
                       $
                     </span>
                     <input
@@ -588,18 +588,18 @@ export default function Exchange() {
                       step="any"
                       value={c2cInUsd}
                       onChange={(e) => handleC2cInChange(e.target.value)}
-                      className="glass-input tabular-nums-mono pl-8 text-base"
+                      className="field-input tabular-nums-mono pl-8 text-base"
                       placeholder="100"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="c2c-out" className="mb-1.5 block text-xs font-medium text-slate-300">
+                  <label htmlFor="c2c-out" className="mb-1.5 block text-xs font-medium text-ink-muted">
                     You Receive ({c2cTo} in USD)
                   </label>
                   <div className="relative">
-                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
                       $
                     </span>
                     <input
@@ -609,21 +609,21 @@ export default function Exchange() {
                       step="any"
                       value={c2cOutUsd}
                       onChange={(e) => handleC2cOutChange(e.target.value)}
-                      className="glass-input tabular-nums-mono pl-8 text-base"
+                      className="field-input tabular-nums-mono pl-8 text-base"
                       placeholder="94"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="glass-subtle flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-slate-300">
+              <div className="surface-subtle flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-ink-muted">
                 <span>
                   Fee ({rates.c2cFeePercent}%):{' '}
-                  <strong className="tabular-nums-mono text-white">${fmtDisplay(c2cFeeAmount)}</strong>
+                  <strong className="tabular-nums-mono text-ink">${fmtDisplay(c2cFeeAmount)}</strong>
                 </span>
                 <span>
                   Approx. INR value:{' '}
-                  <strong className="tabular-nums-mono text-cyan-300">
+                  <strong className="tabular-nums-mono text-accent">
                     ₹{fmtDisplay((parseFloat(c2cOutUsd) || 0) * rates.baseMarketRate)}
                   </strong>
                 </span>
@@ -632,7 +632,7 @@ export default function Exchange() {
           )}
 
           {/* Action Buttons */}
-          <div className="mt-6 flex flex-wrap gap-3 border-t border-white/10 pt-5">
+          <div className="mt-6 flex flex-wrap gap-3 border-t border-line pt-5">
             <button
               id="copy-slip-btn"
               type="button"
@@ -650,7 +650,7 @@ export default function Exchange() {
               className="btn-secondary flex-1 sm:flex-none"
             >
               {copiedKey === 'vouch' ? (
-                <Check size={16} className="text-emerald-400" />
+                <Check size={16} className="text-sage-light" />
               ) : (
                 <Copy size={16} />
               )}
@@ -661,54 +661,54 @@ export default function Exchange() {
 
         {/* Live Slip & Discord Vouch Preview */}
         <section className="flex flex-col gap-4 lg:col-span-2">
-          <div className="glass-panel flex-1 p-5">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-300">
+          <div className="surface-panel flex-1 p-5">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent">
               <ReceiptText size={15} />
               <span>Trade Slip Preview</span>
             </div>
             <div className="mt-4 space-y-2.5 text-sm">
-              <div className="flex justify-between gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-slate-400">Type</span>
+              <div className="flex justify-between gap-2 border-b border-line pb-2">
+                <span className="text-ink-muted">Type</span>
                 <span className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${typeBadgeClass(summary.type)}`}>
                   {summary.type}
                 </span>
               </div>
-              <div className="flex justify-between gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-slate-400">Send</span>
-                <span className="tabular-nums-mono font-medium text-white">{summary.sent}</span>
+              <div className="flex justify-between gap-2 border-b border-line pb-2">
+                <span className="text-ink-muted">Send</span>
+                <span className="tabular-nums-mono font-medium text-ink">{summary.sent}</span>
               </div>
-              <div className="flex justify-between gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-slate-400">Receive</span>
-                <span className="tabular-nums-mono font-semibold text-emerald-300">{summary.received}</span>
+              <div className="flex justify-between gap-2 border-b border-line pb-2">
+                <span className="text-ink-muted">Receive</span>
+                <span className="tabular-nums-mono font-semibold text-accent-hover">{summary.received}</span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-400">Rate / Fee</span>
-                <span className="tabular-nums-mono text-xs text-slate-200">{summary.rateLabel}</span>
+                <span className="text-ink-muted">Rate / Fee</span>
+                <span className="tabular-nums-mono text-xs text-ink">{summary.rateLabel}</span>
               </div>
             </div>
           </div>
 
-          <div className="glass-panel p-5">
+          <div className="surface-panel p-5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-cyan-300">
-                <MessageSquareQuote size={15} />
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                <MessageSquareQuote size={15} className="text-accent" />
                 <span>Discord Vouch Format</span>
               </div>
               <button
                 type="button"
                 onClick={() => handleCopy('vouch-mini', summary.vouch)}
-                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                className="rounded-md p-1.5 text-ink-muted transition-colors hover:bg-elevated hover:text-ink"
                 title="Copy vouch"
                 aria-label="Copy Discord vouch"
               >
                 {copiedKey === 'vouch-mini' ? (
-                  <Check size={14} className="text-emerald-400" />
+                  <Check size={14} className="text-sage-light" />
                 ) : (
                   <Copy size={14} />
                 )}
               </button>
             </div>
-            <pre className="tabular-nums-mono mt-3 whitespace-pre-wrap break-words rounded-xl border border-white/[0.08] bg-slate-950/70 p-3 text-xs leading-relaxed text-slate-200">
+            <pre className="tabular-nums-mono mt-3 whitespace-pre-wrap break-words rounded-lg border border-line bg-input p-3 text-xs leading-relaxed text-ink">
               {summary.vouch}
             </pre>
           </div>
@@ -716,11 +716,11 @@ export default function Exchange() {
       </div>
 
       {/* Recent Trades Table */}
-      <section className="glass-panel overflow-hidden">
-        <div className="flex flex-col gap-3 border-b border-white/10 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+      <section className="surface-panel overflow-hidden">
+        <div className="flex flex-col gap-3 border-b border-line px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-white">Recent Trades</h2>
-            <p className="text-xs text-slate-400">Verified exchange history fetched live from the API.</p>
+            <h2 className="text-lg font-semibold text-ink">Recent Trades</h2>
+            <p className="text-xs text-ink-muted">Verified exchange history fetched live from the API.</p>
           </div>
 
           <div className="flex flex-wrap gap-1.5">
@@ -729,10 +729,10 @@ export default function Exchange() {
                 key={filterType}
                 type="button"
                 onClick={() => setTradeFilter(filterType)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${
                   tradeFilter === filterType
-                    ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/35'
-                    : 'bg-white/5 text-slate-400 hover:bg-white/10 hover:text-slate-200'
+                    ? 'border-accent bg-accent text-canvas'
+                    : 'border-line bg-canvas text-ink-muted hover:bg-elevated hover:text-ink'
                 }`}
               >
                 {filterType}
@@ -744,7 +744,7 @@ export default function Exchange() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[680px] text-left text-sm">
             <thead>
-              <tr className="border-b border-white/[0.08] bg-slate-950/40 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-line bg-canvas text-xs font-semibold uppercase tracking-wider text-ink-muted">
                 <th className="px-5 py-3">Type</th>
                 <th className="px-5 py-3">Sent</th>
                 <th className="px-5 py-3">Received</th>
@@ -753,22 +753,10 @@ export default function Exchange() {
                 <th className="px-5 py-3">Date</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.06]">
-              {loading && trades.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-5 py-8 text-center text-slate-400">
-                    Loading recent trades…
-                  </td>
-                </tr>
-              ) : trades.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-5 py-8 text-center text-slate-400">
-                    No trades logged yet{tradeFilter !== 'ALL' ? ` for ${tradeFilter}` : ''}.
-                  </td>
-                </tr>
-              ) : (
-                trades.map((trade) => (
-                  <tr key={trade._id} className="transition hover:bg-white/[0.03]">
+            {trades.length > 0 && (
+              <tbody className="divide-y divide-line">
+                {trades.map((trade) => (
+                  <tr key={trade._id} className="transition-colors hover:bg-elevated">
                     <td className="px-5 py-3.5">
                       <span
                         className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-semibold ${typeBadgeClass(
@@ -778,29 +766,36 @@ export default function Exchange() {
                         {trade.type}
                       </span>
                     </td>
-                    <td className="tabular-nums-mono px-5 py-3.5 text-slate-200">
+                    <td className="tabular-nums-mono px-5 py-3.5 text-ink">
                       {fmtDisplay(trade.inputAmount)}{' '}
-                      <span className="text-slate-400">{trade.fromCurrency}</span>
+                      <span className="text-ink-muted">{trade.fromCurrency}</span>
                     </td>
-                    <td className="tabular-nums-mono px-5 py-3.5 text-emerald-300">
+                    <td className="tabular-nums-mono px-5 py-3.5 text-accent-hover">
                       {fmtDisplay(trade.outputAmount)}{' '}
-                      <span className="text-emerald-400/70">{trade.toCurrency}</span>
+                      <span className="text-accent/80">{trade.toCurrency}</span>
                     </td>
-                    <td className="tabular-nums-mono px-5 py-3.5 text-slate-300">
+                    <td className="tabular-nums-mono px-5 py-3.5 text-ink">
                       {trade.rateUsed}
                     </td>
-                    <td className="max-w-[220px] truncate px-5 py-3.5 text-slate-400" title={trade.note || ''}>
+                    <td className="max-w-[220px] truncate px-5 py-3.5 text-ink-muted" title={trade.note || ''}>
                       {trade.note || '—'}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-xs text-slate-400">
+                    <td className="whitespace-nowrap px-5 py-3.5 text-xs text-ink-muted">
                       {trade.createdAt ? new Date(trade.createdAt).toLocaleString('en-IN') : '—'}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
+                ))}
+              </tbody>
+            )}
           </table>
         </div>
+        {trades.length === 0 && (
+          <div className="px-5 py-8 text-center text-sm text-ink-muted">
+            {loading
+              ? 'Loading recent trades…'
+              : `No trades logged yet${tradeFilter !== 'ALL' ? ` for ${tradeFilter}` : ''}.`}
+          </div>
+        )}
       </section>
     </div>
   );

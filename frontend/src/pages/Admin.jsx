@@ -24,9 +24,9 @@ function fmtDisplay(value) {
 }
 
 function typeBadgeClass(type) {
-  if (type === 'I2C') return 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300';
-  if (type === 'C2I') return 'border-cyan-500/30 bg-cyan-500/15 text-cyan-300';
-  return 'border-slate-500/30 bg-slate-500/15 text-slate-200';
+  if (type === 'I2C') return 'border-sage/30 bg-sage/10 text-sage-light';
+  if (type === 'C2I') return 'border-accent/35 bg-accent/10 text-accent-hover';
+  return 'border-line bg-elevated text-ink';
 }
 
 export default function Admin() {
@@ -316,25 +316,25 @@ export default function Admin() {
   if (!isAuthenticated) {
     return (
       <div className="mx-auto max-w-md py-10">
-        <div className="glass-panel p-6 sm:p-8">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-cyan-500/15 text-cyan-300 ring-1 ring-cyan-400/30">
+        <div className="surface-panel p-6 sm:p-8">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-line bg-canvas text-accent">
             <KeyRound size={22} />
           </div>
-          <h1 className="mt-4 text-2xl font-bold text-white">Admin Console</h1>
-          <p className="mt-1.5 text-sm text-slate-400">
-            Enter your <code className="rounded bg-white/10 px-1.5 py-0.5 text-xs text-slate-200">ADMIN_KEY</code> to
+          <h1 className="mt-4 text-2xl font-bold text-ink">Admin Console</h1>
+          <p className="mt-1.5 text-sm text-ink-muted">
+            Enter your <code className="rounded border border-line bg-elevated px-1.5 py-0.5 text-xs text-ink">ADMIN_KEY</code> to
             manage exchange rates, vouches, and trades. Stored in sessionStorage only.
           </p>
 
           {error && (
-            <div className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+            <div className="mt-4 rounded-lg border border-terracotta/35 bg-terracotta/10 px-3.5 py-2.5 text-xs text-terracotta-light">
               {error}
             </div>
           )}
 
           <form onSubmit={handleLogin} className="mt-5 space-y-4">
             <div>
-              <label htmlFor="admin-key-input" className="mb-1.5 block text-xs font-medium text-slate-300">
+              <label htmlFor="admin-key-input" className="mb-1.5 block text-xs font-medium text-ink-muted">
                 Admin Key
               </label>
               <input
@@ -344,7 +344,7 @@ export default function Admin() {
                 value={keyInput}
                 onChange={(e) => setKeyInput(e.target.value)}
                 placeholder="Enter ADMIN_KEY"
-                className="glass-input"
+                className="field-input"
                 required
               />
             </div>
@@ -362,9 +362,9 @@ export default function Admin() {
     <div className="space-y-7">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">Admin Console</h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Authenticated via <code className="rounded bg-white/10 px-1.5 py-0.5 text-xs text-slate-200">x-admin-key</code>.
+          <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Admin Console</h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            Authenticated via <code className="rounded border border-line bg-elevated px-1.5 py-0.5 text-xs text-ink">x-admin-key</code>.
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -380,28 +380,28 @@ export default function Admin() {
       </div>
 
       {notice && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+        <div className="flex items-center gap-2 rounded-lg border border-sage/30 bg-sage/10 px-4 py-3 text-sm text-sage-light">
           <CheckCircle2 size={16} />
           <span>{notice}</span>
         </div>
       )}
 
       {error && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+        <div className="rounded-lg border border-terracotta/35 bg-terracotta/10 px-4 py-3 text-sm text-terracotta-light">
           {error}
         </div>
       )}
 
       {/* Rate Editor & Vouch Manager */}
       <div className="grid gap-6 lg:grid-cols-2">
-        <section className="glass-panel p-5 sm:p-6">
-          <h2 className="text-lg font-semibold text-white">Rate Editor</h2>
-          <p className="mt-1 text-xs text-slate-400">Updates apply immediately across the Exchange calculator.</p>
+        <section className="surface-panel p-5 sm:p-6">
+          <h2 className="text-lg font-semibold text-ink">Rate Editor</h2>
+          <p className="mt-1 text-xs text-ink-muted">Updates apply immediately across the Exchange calculator.</p>
 
           <form onSubmit={handleSaveRates} className="mt-5 space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="rate-i2c" className="mb-1.5 block text-xs font-medium text-slate-300">
+                <label htmlFor="rate-i2c" className="mb-1.5 block text-xs font-medium text-ink-muted">
                   I2C Rate (₹ / $1)
                 </label>
                 <input
@@ -411,13 +411,13 @@ export default function Admin() {
                   min="0.01"
                   value={ratesForm.i2cRate}
                   onChange={(e) => setRatesForm((p) => ({ ...p, i2cRate: e.target.value }))}
-                  className="glass-input tabular-nums-mono"
+                  className="field-input tabular-nums-mono"
                   required
                 />
               </div>
 
               <div>
-                <label htmlFor="rate-c2i" className="mb-1.5 block text-xs font-medium text-slate-300">
+                <label htmlFor="rate-c2i" className="mb-1.5 block text-xs font-medium text-ink-muted">
                   C2I Rate (₹ / $1)
                 </label>
                 <input
@@ -427,13 +427,13 @@ export default function Admin() {
                   min="0.01"
                   value={ratesForm.c2iRate}
                   onChange={(e) => setRatesForm((p) => ({ ...p, c2iRate: e.target.value }))}
-                  className="glass-input tabular-nums-mono"
+                  className="field-input tabular-nums-mono"
                   required
                 />
               </div>
 
               <div>
-                <label htmlFor="rate-fee" className="mb-1.5 block text-xs font-medium text-slate-300">
+                <label htmlFor="rate-fee" className="mb-1.5 block text-xs font-medium text-ink-muted">
                   C2C Fee (%)
                 </label>
                 <input
@@ -444,13 +444,13 @@ export default function Admin() {
                   max="99.99"
                   value={ratesForm.c2cFeePercent}
                   onChange={(e) => setRatesForm((p) => ({ ...p, c2cFeePercent: e.target.value }))}
-                  className="glass-input tabular-nums-mono"
+                  className="field-input tabular-nums-mono"
                   required
                 />
               </div>
 
               <div>
-                <label htmlFor="rate-base" className="mb-1.5 block text-xs font-medium text-slate-300">
+                <label htmlFor="rate-base" className="mb-1.5 block text-xs font-medium text-ink-muted">
                   Base Market Rate (₹ / $1)
                 </label>
                 <input
@@ -460,7 +460,7 @@ export default function Admin() {
                   min="0.01"
                   value={ratesForm.baseMarketRate}
                   onChange={(e) => setRatesForm((p) => ({ ...p, baseMarketRate: e.target.value }))}
-                  className="glass-input tabular-nums-mono"
+                  className="field-input tabular-nums-mono"
                   required
                 />
               </div>
@@ -473,26 +473,26 @@ export default function Admin() {
           </form>
         </section>
 
-        <section className="glass-panel flex flex-col justify-between p-5 sm:p-6">
+        <section className="surface-panel flex flex-col justify-between p-5 sm:p-6">
           <div>
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-white">Vouches &amp; Followers</h2>
-              <Award size={20} className="text-emerald-400" />
+              <h2 className="text-lg font-semibold text-ink">Vouches &amp; Followers</h2>
+              <Award size={20} className="text-accent" />
             </div>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-ink-muted">
               Increment vouches by 1 or override with an exact count.
             </p>
 
             <div className="mt-5 grid grid-cols-2 gap-3">
-              <div className="glass-subtle p-4">
-                <span className="text-xs text-slate-400">Current Vouches</span>
-                <p className="tabular-nums-mono mt-1 text-3xl font-bold text-emerald-300">
+              <div className="surface-subtle p-4">
+                <span className="text-xs text-ink-muted">Current Vouches</span>
+                <p className="tabular-nums-mono mt-1 text-3xl font-bold text-ink">
                   {stats.vouchCount}
                 </p>
               </div>
-              <div className="glass-subtle p-4">
-                <span className="text-xs text-slate-400">Followers</span>
-                <p className="tabular-nums-mono mt-1 text-3xl font-bold text-cyan-300">
+              <div className="surface-subtle p-4">
+                <span className="text-xs text-ink-muted">Followers</span>
+                <p className="tabular-nums-mono mt-1 text-3xl font-bold text-accent">
                   {stats.followCount}
                 </p>
               </div>
@@ -520,7 +520,7 @@ export default function Admin() {
                 value={customVouch}
                 onChange={(e) => setCustomVouch(e.target.value)}
                 placeholder="Custom vouch count"
-                className="glass-input tabular-nums-mono"
+                className="field-input tabular-nums-mono"
                 required
               />
               <button type="submit" disabled={updatingVouch} className="btn-secondary shrink-0">
@@ -532,35 +532,35 @@ export default function Admin() {
       </div>
 
       {/* Log New Trade Form */}
-      <section className="glass-panel p-5 sm:p-6">
-        <h2 className="text-lg font-semibold text-white">Log New Trade</h2>
-        <p className="mt-1 text-xs text-slate-400">Record a completed trade into MongoDB history.</p>
+      <section className="surface-panel p-5 sm:p-6">
+        <h2 className="text-lg font-semibold text-ink">Log New Trade</h2>
+        <p className="mt-1 text-xs text-ink-muted">Record a completed trade into MongoDB history.</p>
 
         <form onSubmit={handleCreateTrade} className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div>
-            <label htmlFor="trade-type" className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label htmlFor="trade-type" className="mb-1.5 block text-xs font-medium text-ink-muted">
               Trade Type
             </label>
             <select
               id="trade-type"
               value={tradeForm.type}
               onChange={(e) => handleTradeTypeChange(e.target.value)}
-              className="glass-input"
+              className="field-input"
             >
-              <option value="I2C" className="bg-slate-900 text-slate-100">
+              <option value="I2C" className="bg-surface text-ink">
                 I2C (INR → Crypto)
               </option>
-              <option value="C2I" className="bg-slate-900 text-slate-100">
+              <option value="C2I" className="bg-surface text-ink">
                 C2I (Crypto → INR)
               </option>
-              <option value="C2C" className="bg-slate-900 text-slate-100">
+              <option value="C2C" className="bg-surface text-ink">
                 C2C (Crypto → Crypto)
               </option>
             </select>
           </div>
 
           <div>
-            <label htmlFor="trade-from" className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label htmlFor="trade-from" className="mb-1.5 block text-xs font-medium text-ink-muted">
               From Currency
             </label>
             <input
@@ -569,13 +569,13 @@ export default function Admin() {
               value={tradeForm.fromCurrency}
               onChange={(e) => setTradeForm((p) => ({ ...p, fromCurrency: e.target.value.toUpperCase() }))}
               placeholder="INR / LTC / USDT"
-              className="glass-input uppercase"
+              className="field-input uppercase"
               required
             />
           </div>
 
           <div>
-            <label htmlFor="trade-to" className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label htmlFor="trade-to" className="mb-1.5 block text-xs font-medium text-ink-muted">
               To Currency
             </label>
             <input
@@ -584,13 +584,13 @@ export default function Admin() {
               value={tradeForm.toCurrency}
               onChange={(e) => setTradeForm((p) => ({ ...p, toCurrency: e.target.value.toUpperCase() }))}
               placeholder="LTC / USDT / INR"
-              className="glass-input uppercase"
+              className="field-input uppercase"
               required
             />
           </div>
 
           <div>
-            <label htmlFor="trade-input-amt" className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label htmlFor="trade-input-amt" className="mb-1.5 block text-xs font-medium text-ink-muted">
               Input Amount
             </label>
             <input
@@ -601,13 +601,13 @@ export default function Admin() {
               value={tradeForm.inputAmount}
               onChange={(e) => setTradeForm((p) => ({ ...p, inputAmount: e.target.value }))}
               placeholder="10500"
-              className="glass-input tabular-nums-mono"
+              className="field-input tabular-nums-mono"
               required
             />
           </div>
 
           <div>
-            <label htmlFor="trade-output-amt" className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label htmlFor="trade-output-amt" className="mb-1.5 block text-xs font-medium text-ink-muted">
               Output Amount
             </label>
             <input
@@ -618,13 +618,13 @@ export default function Admin() {
               value={tradeForm.outputAmount}
               onChange={(e) => setTradeForm((p) => ({ ...p, outputAmount: e.target.value }))}
               placeholder="100"
-              className="glass-input tabular-nums-mono"
+              className="field-input tabular-nums-mono"
               required
             />
           </div>
 
           <div>
-            <label htmlFor="trade-rate-used" className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label htmlFor="trade-rate-used" className="mb-1.5 block text-xs font-medium text-ink-muted">
               Rate / Fee Used
             </label>
             <input
@@ -635,13 +635,13 @@ export default function Admin() {
               value={tradeForm.rateUsed}
               onChange={(e) => setTradeForm((p) => ({ ...p, rateUsed: e.target.value }))}
               placeholder="105"
-              className="glass-input tabular-nums-mono"
+              className="field-input tabular-nums-mono"
               required
             />
           </div>
 
           <div className="sm:col-span-2 lg:col-span-3">
-            <label htmlFor="trade-note" className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label htmlFor="trade-note" className="mb-1.5 block text-xs font-medium text-ink-muted">
               Note (optional)
             </label>
             <input
@@ -651,7 +651,7 @@ export default function Admin() {
               value={tradeForm.note}
               onChange={(e) => setTradeForm((p) => ({ ...p, note: e.target.value }))}
               placeholder="e.g. Discord ticket #42 — fast release"
-              className="glass-input"
+              className="field-input"
             />
           </div>
 
@@ -665,10 +665,10 @@ export default function Admin() {
       </section>
 
       {/* Manage Trades Table */}
-      <section className="glass-panel overflow-hidden">
-        <div className="border-b border-white/10 px-5 py-4">
-          <h2 className="text-lg font-semibold text-white">Manage Trades</h2>
-          <p className="text-xs text-slate-400">
+      <section className="surface-panel overflow-hidden">
+        <div className="border-b border-line px-5 py-4">
+          <h2 className="text-lg font-semibold text-ink">Manage Trades</h2>
+          <p className="text-xs text-ink-muted">
             Showing {trades.length} logged {trades.length === 1 ? 'trade' : 'trades'}.
           </p>
         </div>
@@ -676,7 +676,7 @@ export default function Admin() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[740px] text-left text-sm">
             <thead>
-              <tr className="border-b border-white/[0.08] bg-slate-950/40 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-line bg-canvas text-xs font-semibold uppercase tracking-wider text-ink-muted">
                 <th className="px-5 py-3">Type</th>
                 <th className="px-5 py-3">Sent</th>
                 <th className="px-5 py-3">Received</th>
@@ -686,22 +686,10 @@ export default function Admin() {
                 <th className="px-5 py-3 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.06]">
-              {loadingData && trades.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-5 py-8 text-center text-slate-400">
-                    Loading trades…
-                  </td>
-                </tr>
-              ) : trades.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-5 py-8 text-center text-slate-400">
-                    No trades logged yet. Use the form above to record your first trade.
-                  </td>
-                </tr>
-              ) : (
-                trades.map((trade) => (
-                  <tr key={trade._id} className="transition hover:bg-white/[0.03]">
+            {trades.length > 0 && (
+              <tbody className="divide-y divide-line">
+                {trades.map((trade) => (
+                  <tr key={trade._id} className="transition-colors hover:bg-elevated">
                     <td className="px-5 py-3.5">
                       <span
                         className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-semibold ${typeBadgeClass(
@@ -711,21 +699,21 @@ export default function Admin() {
                         {trade.type}
                       </span>
                     </td>
-                    <td className="tabular-nums-mono px-5 py-3.5 text-slate-200">
+                    <td className="tabular-nums-mono px-5 py-3.5 text-ink">
                       {fmtDisplay(trade.inputAmount)}{' '}
-                      <span className="text-slate-400">{trade.fromCurrency}</span>
+                      <span className="text-ink-muted">{trade.fromCurrency}</span>
                     </td>
-                    <td className="tabular-nums-mono px-5 py-3.5 text-emerald-300">
+                    <td className="tabular-nums-mono px-5 py-3.5 text-accent-hover">
                       {fmtDisplay(trade.outputAmount)}{' '}
-                      <span className="text-emerald-400/70">{trade.toCurrency}</span>
+                      <span className="text-accent/80">{trade.toCurrency}</span>
                     </td>
-                    <td className="tabular-nums-mono px-5 py-3.5 text-slate-300">
+                    <td className="tabular-nums-mono px-5 py-3.5 text-ink">
                       {trade.rateUsed}
                     </td>
-                    <td className="max-w-[180px] truncate px-5 py-3.5 text-slate-400" title={trade.note || ''}>
+                    <td className="max-w-[180px] truncate px-5 py-3.5 text-ink-muted" title={trade.note || ''}>
                       {trade.note || '—'}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-xs text-slate-400">
+                    <td className="whitespace-nowrap px-5 py-3.5 text-xs text-ink-muted">
                       {trade.createdAt ? new Date(trade.createdAt).toLocaleString('en-IN') : '—'}
                     </td>
                     <td className="px-5 py-3.5 text-right">
@@ -742,7 +730,7 @@ export default function Admin() {
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId('')}
-                            className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-white/10"
+                            className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs text-ink-muted transition-colors hover:bg-elevated hover:text-ink"
                           >
                             Cancel
                           </button>
@@ -759,11 +747,18 @@ export default function Admin() {
                       )}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
+                ))}
+              </tbody>
+            )}
           </table>
         </div>
+        {trades.length === 0 && (
+          <div className="px-5 py-8 text-center text-sm text-ink-muted">
+            {loadingData
+              ? 'Loading trades…'
+              : 'No trades logged yet. Use the form above to record your first trade.'}
+          </div>
+        )}
       </section>
     </div>
   );

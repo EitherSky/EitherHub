@@ -76,22 +76,19 @@ export default function Home({ health, onRefreshHealth }) {
   return (
     <div className="space-y-8">
       {/* Hero Banner */}
-      <section className="glass-panel relative overflow-hidden p-6 sm:p-8">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-cyan-500/10 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 -left-24 h-64 w-64 rounded-full bg-emerald-500/10 blur-3xl" />
-
-        <div className="relative flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
-          <div className="max-w-2xl space-y-3">
-            <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
+      <section className="surface-panel p-6 sm:p-8">
+        <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+          <div className="max-w-2xl space-y-2.5">
+            <h1 className="text-3xl font-bold tracking-tight text-ink sm:text-4xl">
               EitherHub
             </h1>
-            <p className="text-sm leading-relaxed text-slate-300 sm:text-base">
+            <p className="text-sm leading-relaxed text-ink-muted sm:text-base">
               Personal hub and live exchange desk for fast I2C, C2I, and C2C quotes, formatted trade
               slips, Discord vouches, and transparent rates.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
             <button
               id="home-follow-btn"
               type="button"
@@ -116,33 +113,42 @@ export default function Home({ health, onRefreshHealth }) {
       </section>
 
       {error && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+        <div className="rounded-lg border border-terracotta/35 bg-terracotta/10 px-4 py-3 text-sm text-terracotta-light">
           {error}
         </div>
       )}
 
       {/* Live Status & Core Metrics */}
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="glass-panel p-5">
-          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
+        <div className="surface-panel p-5">
+          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-ink-muted">
             <span>API Status</span>
-            <Activity size={16} className={isOnline ? 'text-emerald-400' : 'text-rose-400'} />
+            <Activity
+              size={16}
+              className={
+                isOnline
+                  ? 'text-sage'
+                  : health.status === 'checking'
+                  ? 'text-accent'
+                  : 'text-terracotta'
+              }
+            />
           </div>
           <div className="mt-3 flex items-center gap-2">
             <span
               className={`h-2.5 w-2.5 rounded-full ${
                 isOnline
-                  ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)]'
+                  ? 'bg-sage'
                   : health.status === 'checking'
-                  ? 'animate-pulse bg-amber-400'
-                  : 'bg-rose-400'
+                  ? 'animate-pulse bg-accent'
+                  : 'bg-terracotta'
               }`}
             />
-            <span className="text-xl font-semibold text-white">
+            <span className="text-xl font-semibold text-ink">
               {isOnline ? 'Online' : health.status === 'checking' ? 'Checking' : 'Offline'}
             </span>
           </div>
-          <p className="mt-1.5 text-xs text-slate-400">
+          <p className="mt-1.5 text-xs text-ink-muted">
             {isOnline
               ? dbConnected
                 ? 'MongoDB connected'
@@ -151,37 +157,37 @@ export default function Home({ health, onRefreshHealth }) {
           </p>
         </div>
 
-        <div className="glass-panel p-5">
-          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
+        <div className="surface-panel p-5">
+          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-ink-muted">
             <span>Followers</span>
-            <Users size={16} className="text-cyan-400" />
+            <Users size={16} className="text-accent" />
           </div>
-          <p className="tabular-nums-mono mt-3 text-2xl font-semibold text-white">
+          <p className="tabular-nums-mono mt-3 text-2xl font-semibold text-ink">
             {loading && !stats ? '…' : formatNumber(stats?.followCount ?? 0)}
           </p>
-          <p className="mt-1.5 text-xs text-slate-400">Community supporters</p>
+          <p className="mt-1.5 text-xs text-ink-muted">Community supporters</p>
         </div>
 
-        <div className="glass-panel p-5">
-          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
+        <div className="surface-panel p-5">
+          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-ink-muted">
             <span>Vouches</span>
-            <Award size={16} className="text-emerald-400" />
+            <Award size={16} className="text-accent" />
           </div>
-          <p className="tabular-nums-mono mt-3 text-2xl font-semibold text-white">
+          <p className="tabular-nums-mono mt-3 text-2xl font-semibold text-ink">
             {loading && !stats ? '…' : formatNumber(stats?.vouchCount ?? 0)}
           </p>
-          <p className="mt-1.5 text-xs text-slate-400">Verified completed trades</p>
+          <p className="mt-1.5 text-xs text-ink-muted">Verified completed trades</p>
         </div>
 
-        <div className="glass-panel p-5">
-          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
+        <div className="surface-panel p-5">
+          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-ink-muted">
             <span>Logged Trades</span>
-            <ArrowLeftRight size={16} className="text-cyan-300" />
+            <ArrowLeftRight size={16} className="text-accent" />
           </div>
-          <p className="tabular-nums-mono mt-3 text-2xl font-semibold text-white">
+          <p className="tabular-nums-mono mt-3 text-2xl font-semibold text-ink">
             {loading && !stats ? '…' : formatNumber(stats?.tradeCount ?? 0)}
           </p>
-          <p className="mt-1.5 text-xs text-slate-400">
+          <p className="mt-1.5 text-xs text-ink-muted">
             C2C fee: {stats?.c2cFeePercent ?? '—'}%
           </p>
         </div>
@@ -190,10 +196,10 @@ export default function Home({ health, onRefreshHealth }) {
       {/* Live Rate Preview */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-white">Live Rate Preview</h2>
+          <h2 className="text-lg font-semibold text-ink">Live Rate Preview</h2>
           <Link
             to="/exchange"
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-300 transition hover:text-emerald-200"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-accent transition-colors hover:text-accent-hover"
           >
             <span>Open Calculator</span>
             <ArrowRight size={15} />
@@ -201,42 +207,42 @@ export default function Home({ health, onRefreshHealth }) {
         </div>
 
         <div className="grid gap-4 md:grid-cols-3">
-          <div className="glass-panel p-5">
-            <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-emerald-300">
+          <div className="surface-panel p-5">
+            <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-sage-light">
               <TrendingUp size={15} />
               <span>I2C (Buy Crypto)</span>
             </div>
-            <p className="tabular-nums-mono mt-3 text-3xl font-bold text-white">
+            <p className="tabular-nums-mono mt-3 text-3xl font-bold text-ink">
               ₹{stats?.i2cRate ?? '—'}
-              <span className="ml-1 text-sm font-normal text-slate-400">/ $1</span>
+              <span className="ml-1 text-sm font-normal text-ink-muted">/ $1</span>
             </p>
-            <p className="mt-2 text-xs text-slate-400">INR to LTC, USDT, BTC, or SOL</p>
+            <p className="mt-2 text-xs text-ink-muted">INR to LTC, USDT, BTC, or SOL</p>
           </div>
 
-          <div className="glass-panel p-5">
-            <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-cyan-300">
+          <div className="surface-panel p-5">
+            <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-accent">
               <TrendingDown size={15} />
               <span>C2I (Sell Crypto)</span>
             </div>
-            <p className="tabular-nums-mono mt-3 text-3xl font-bold text-white">
+            <p className="tabular-nums-mono mt-3 text-3xl font-bold text-ink">
               ₹{stats?.c2iRate ?? '—'}
-              <span className="ml-1 text-sm font-normal text-slate-400">/ $1</span>
+              <span className="ml-1 text-sm font-normal text-ink-muted">/ $1</span>
             </p>
-            <p className="mt-2 text-xs text-slate-400">LTC, USDT, BTC, or SOL to INR</p>
+            <p className="mt-2 text-xs text-ink-muted">LTC, USDT, BTC, or SOL to INR</p>
           </div>
 
-          <div className="glass-panel p-5">
-            <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-slate-300">
+          <div className="surface-panel p-5">
+            <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-ink-muted">
               <ArrowLeftRight size={15} />
               <span>C2C Swap Fee</span>
             </div>
-            <p className="tabular-nums-mono mt-3 text-3xl font-bold text-white">
+            <p className="tabular-nums-mono mt-3 text-3xl font-bold text-ink">
               {stats?.c2cFeePercent ?? '—'}%
-              <span className="ml-2 text-sm font-normal text-slate-400">
+              <span className="ml-2 text-sm font-normal text-ink-muted">
                 (Base ₹{stats?.baseMarketRate ?? '—'})
               </span>
             </p>
-            <p className="mt-2 text-xs text-slate-400">Instant crypto-to-crypto swaps</p>
+            <p className="mt-2 text-xs text-ink-muted">Instant crypto-to-crypto swaps</p>
           </div>
         </div>
       </section>
@@ -245,41 +251,41 @@ export default function Home({ health, onRefreshHealth }) {
       <section className="grid gap-4 md:grid-cols-2">
         <Link
           to="/exchange"
-          className="glass-panel group flex items-start justify-between gap-4 p-6 transition hover:border-emerald-400/40 hover:bg-slate-900/75"
+          className="surface-panel group flex items-start justify-between gap-4 p-6 transition-colors hover:border-accent/50 hover:bg-elevated"
         >
           <div className="space-y-2">
-            <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/25">
+            <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
               <ArrowLeftRight size={20} />
             </div>
-            <h3 className="text-lg font-semibold text-white">Exchange Calculator</h3>
-            <p className="text-sm text-slate-400">
+            <h3 className="text-lg font-semibold text-ink">Exchange Calculator</h3>
+            <p className="text-sm text-ink-muted">
               Two-way I2C, C2I, and C2C calculator with coin swap, trade slip export, Discord vouch
               copying, and live trade history.
             </p>
           </div>
           <ArrowRight
             size={20}
-            className="mt-1 shrink-0 text-slate-500 transition group-hover:translate-x-1 group-hover:text-emerald-300"
+            className="mt-1 shrink-0 text-ink-muted transition-all group-hover:translate-x-1 group-hover:text-accent"
           />
         </Link>
 
         <Link
           to="/admin"
-          className="glass-panel group flex items-start justify-between gap-4 p-6 transition hover:border-cyan-400/40 hover:bg-slate-900/75"
+          className="surface-panel group flex items-start justify-between gap-4 p-6 transition-colors hover:border-accent/50 hover:bg-elevated"
         >
           <div className="space-y-2">
-            <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300 ring-1 ring-cyan-400/25">
+            <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
               <ShieldCheck size={20} />
             </div>
-            <h3 className="text-lg font-semibold text-white">Admin Console</h3>
-            <p className="text-sm text-slate-400">
+            <h3 className="text-lg font-semibold text-ink">Admin Console</h3>
+            <p className="text-sm text-ink-muted">
               Protected console to update exchange rates, increment or set vouch counts, log new
               trades, and manage history.
             </p>
           </div>
           <ArrowRight
             size={20}
-            className="mt-1 shrink-0 text-slate-500 transition group-hover:translate-x-1 group-hover:text-cyan-300"
+            className="mt-1 shrink-0 text-ink-muted transition-all group-hover:translate-x-1 group-hover:text-accent"
           />
         </Link>
       </section>
