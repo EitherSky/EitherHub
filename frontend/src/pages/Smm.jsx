@@ -16,6 +16,36 @@ import { useDataCache } from '../context/DataCacheContext.jsx';
 const PAGE_SIZE = 25;
 const SEARCH_DEBOUNCE_MS = 250;
 
+const FEATURED_IG_RATES = [
+  { label: 'Instagram Followers', keyword: 'followers', rate: 57 },
+  { label: 'Instagram Comments', keyword: 'comments', rate: 62 },
+  { label: 'Instagram Likes', keyword: 'likes', rate: 58 },
+  { label: 'Instagram Reach', keyword: 'reach', rate: 11 },
+  { label: 'Instagram Views', keyword: 'views', rate: 4 },
+  { label: 'Instagram Reposts', keyword: 'reposts', rate: 53 },
+  { label: 'Instagram Shares', keyword: 'shares', rate: 3 },
+];
+
+const FeaturedRateCard = memo(function FeaturedRateCard({ item, isActive, onSelect }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(item)}
+      className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+        isActive
+          ? 'border-accent bg-elevated'
+          : 'border-line bg-canvas hover:border-accent/50 hover:bg-elevated'
+      }`}
+    >
+      <span className="truncate text-xs font-medium text-ink">{item.label}</span>
+      <span className="tabular-nums-mono shrink-0 text-sm font-bold text-ink">
+        ₹{item.rate}
+        <span className="ml-0.5 text-[10px] font-normal text-ink-muted">/1K</span>
+      </span>
+    </button>
+  );
+});
+
 function formatRate(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return String(value ?? '—');
@@ -95,6 +125,7 @@ const ServiceRow = memo(function ServiceRow({ service, isSelected, onSelect }) {
 export default function Smm() {
   const cache = useDataCache();
   const orderSectionRef = useRef(null);
+  const catalogSectionRef = useRef(null);
 
   const initialCache = cache.getSmmServices(true);
   const [services, setServices] = useState(() => initialCache?.services || []);
@@ -107,6 +138,7 @@ export default function Smm() {
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const [activeFeatured, setActiveFeatured] = useState('');
 
   // Order form
   const [orderForm, setOrderForm] = useState(() => ({
@@ -241,6 +273,60 @@ export default function Smm() {
     orderSectionRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
   }, []);
 
+  const handleSelectFeaturedRate = useCallback(
+    (item) => {
+      const lowerLabel = item.label.toLowerCase();
+      setActiveFeatured(item.label);
+
+      const matchedCategory = categories.find((cat) => {
+        const lower = cat.toLowerCase();
+        return lower.includes('instagram') && lower.includes(item.keyword);
+      });
+
+      if (matchedCategory) {
+        setCategoryFilter(matchedCategory);
+        setSearchInput('');
+        setDebouncedSearch('');
+      } else {
+        setCategoryFilter('ALL');
+        setSearchInput(item.label);
+        setDebouncedSearch(lowerLabel);
+      }
+      setCurrentPage(1);
+
+      // Select a matching loaded service if available
+      const match =
+        services.find((s) => {
+          const name = String(s.name || '').toLowerCase();
+          const cat = String(s.category || '').toLowerCase();
+          return (
+            (name.includes('instagram') || cat.includes('instagram')) &&
+            (name.includes(item.keyword) || cat.includes(item.keyword))
+          );
+        }) || services.find((s) => String(s.name || '').toLowerCase().includes(lowerLabel));
+
+      if (match) {
+        setOrderForm((prev) => ({
+          ...prev,
+          service: String(match.service),
+          quantity:
+            prev.quantity &&
+            Number(prev.quantity) >= (match.min || 0) &&
+            (!match.max || Number(prev.quantity) <= match.max)
+              ? prev.quantity
+              : match.min > 0
+              ? String(match.min)
+              : prev.quantity,
+        }));
+        setOrderError('');
+        setOrderResult(null);
+      }
+
+      catalogSectionRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
+    },
+    [categories, services]
+  );
+
   async function handleSubmitOrder(e) {
     e.preventDefault();
     setOrderError('');
@@ -354,6 +440,28 @@ export default function Smm() {
           {servicesError}
         </div>
       )}
+
+      {/* Featured Instagram Rates */}
+      <section className="surface-panel p-4 sm:p-5" aria-label="Featured Instagram rates">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+            Featured Instagram Rates
+          </h2>
+          <span className="text-[11px] text-ink-muted">
+            All rates per 1K · Tap to filter catalog
+          </span>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {FEATURED_IG_RATES.map((item) => (
+            <FeaturedRateCard
+              key={item.label}
+              item={item}
+              isActive={activeFeatured === item.label}
+              onSelect={handleSelectFeaturedRate}
+            />
+          ))}
+        </div>
+      </section>
 
       {/* Order Form & Order Status Check */}
       <div ref={orderSectionRef} className="grid gap-6 scroll-mt-20 lg:grid-cols-5">
@@ -594,7 +702,7 @@ export default function Smm() {
       </div>
 
       {/* Live Services Catalog */}
-      <section className="surface-panel overflow-hidden">
+      <section ref={catalogSectionRef} className="surface-panel scroll-mt-20 overflow-hidden">
         <div className="border-b border-line px-5 py-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div>
@@ -621,7 +729,10 @@ export default function Smm() {
                   id="smm-search-input"
                   type="text"
                   value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
+                  onChange={(e) => {
+                    setSearchInput(e.target.value);
+                    setActiveFeatured('');
+                  }}
                   placeholder="Search ID, name, or category"
                   className="field-input py-2 pl-9 text-xs sm:text-sm"
                 />
@@ -632,6 +743,7 @@ export default function Smm() {
                 value={categoryFilter}
                 onChange={(e) => {
                   setCategoryFilter(e.target.value);
+                  setActiveFeatured('');
                   setCurrentPage(1);
                 }}
                 aria-label="Filter by category"
