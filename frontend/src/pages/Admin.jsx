@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   Save,
   ShieldCheck,
   Trash2,
+  Wallet,
 } from 'lucide-react';
 import { api } from '../api.js';
 
@@ -31,9 +32,14 @@ function typeBadgeClass(type) {
 
 export default function Admin() {
   const [adminKey, setAdminKey] = useState(() => sessionStorage.getItem(SESSION_KEY) || '');
+  const adminKeyRef = useRef(adminKey);
   const [keyInput, setKeyInput] = useState('');
   const [authChecking, setAuthChecking] = useState(Boolean(sessionStorage.getItem(SESSION_KEY)));
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+
+  useEffect(() => {
+    adminKeyRef.current = adminKey;
+  }, [adminKey]);
 
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -70,6 +76,11 @@ export default function Admin() {
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [deletingId, setDeletingId] = useState('');
 
+  // SMM Provider Balance state
+  const [smmBalance, setSmmBalance] = useState(null);
+  const [loadingSmmBalance, setLoadingSmmBalance] = useState(false);
+  const [smmBalanceError, setSmmBalanceError] = useState('');
+
   function flashNotice(message) {
     setNotice(message);
     setTimeout(() => setNotice((prev) => (prev === message ? '' : prev)), 3000);
@@ -80,6 +91,8 @@ export default function Admin() {
     setAdminKey('');
     setIsAuthenticated(false);
     setKeyInput('');
+    setSmmBalance(null);
+    setSmmBalanceError('');
     if (message) setError(message);
   }
 
@@ -91,32 +104,59 @@ export default function Admin() {
     return false;
   }, []);
 
-  const loadDashboard = useCallback(async () => {
-    setLoadingData(true);
-    setError('');
-    try {
-      const [statsData, tradeData] = await Promise.all([
-        api.getStats(),
-        api.getTrades({ limit: 100 }),
-      ]);
-      setStats({
-        followCount: statsData.followCount ?? 0,
-        vouchCount: statsData.vouchCount ?? 0,
-      });
-      setCustomVouch(String(statsData.vouchCount ?? 0));
-      setRatesForm({
-        i2cRate: String(statsData.i2cRate ?? 105),
-        c2iRate: String(statsData.c2iRate ?? 102),
-        c2cFeePercent: String(statsData.c2cFeePercent ?? 6),
-        baseMarketRate: String(statsData.baseMarketRate ?? 94),
-      });
-      setTrades(tradeData);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoadingData(false);
-    }
-  }, []);
+  const loadSmmBalance = useCallback(
+    async (activeKey) => {
+      const key = activeKey || adminKeyRef.current;
+      if (!key) return;
+      setLoadingSmmBalance(true);
+      setSmmBalanceError('');
+      try {
+        const data = await api.getSmmBalance(key);
+        setSmmBalance(data);
+      } catch (err) {
+        if (!handleUnauthorized(err)) {
+          setSmmBalanceError(err.message);
+        }
+      } finally {
+        setLoadingSmmBalance(false);
+      }
+    },
+    [handleUnauthorized]
+  );
+
+  const loadDashboard = useCallback(
+    async (activeKey) => {
+      setLoadingData(true);
+      setError('');
+      const keyToUse = activeKey || adminKeyRef.current;
+      if (keyToUse) {
+        loadSmmBalance(keyToUse);
+      }
+      try {
+        const [statsData, tradeData] = await Promise.all([
+          api.getStats(),
+          api.getTrades({ limit: 100 }),
+        ]);
+        setStats({
+          followCount: statsData.followCount ?? 0,
+          vouchCount: statsData.vouchCount ?? 0,
+        });
+        setCustomVouch(String(statsData.vouchCount ?? 0));
+        setRatesForm({
+          i2cRate: String(statsData.i2cRate ?? 105),
+          c2iRate: String(statsData.c2iRate ?? 102),
+          c2cFeePercent: String(statsData.c2cFeePercent ?? 6),
+          baseMarketRate: String(statsData.baseMarketRate ?? 94),
+        });
+        setTrades(tradeData);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [loadSmmBalance]
+  );
 
   // Verify any saved sessionStorage key on mount
   useEffect(() => {
@@ -132,7 +172,7 @@ export default function Admin() {
         if (active) {
           setAdminKey(saved);
           setIsAuthenticated(true);
-          loadDashboard();
+          loadDashboard(saved);
         }
       } catch (err) {
         if (active) {
@@ -171,7 +211,7 @@ export default function Admin() {
       setIsAuthenticated(true);
       setKeyInput('');
       flashNotice('Authenticated successfully.');
-      loadDashboard();
+      loadDashboard(trimmed);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -368,8 +408,8 @@ export default function Admin() {
           </p>
         </div>
         <div className="flex items-center gap-2.5">
-          <button type="button" onClick={loadDashboard} className="btn-secondary">
-            <RefreshCw size={15} className={loadingData ? 'animate-spin' : ''} />
+          <button type="button" onClick={() => loadDashboard()} className="btn-secondary">
+            <RefreshCw size={15} className={loadingData || loadingSmmBalance ? 'animate-spin' : ''} />
             <span>Refresh</span>
           </button>
           <button id="admin-logout-btn" type="button" onClick={() => handleLogout()} className="btn-secondary">
@@ -391,6 +431,45 @@ export default function Admin() {
           {error}
         </div>
       )}
+
+      {/* SMM Provider Balance */}
+      <section className="surface-panel flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
+            <Wallet size={18} />
+          </div>
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wider text-ink-muted">
+              SMM Provider Balance
+            </p>
+            {smmBalanceError ? (
+              <p className="mt-0.5 text-xs text-terracotta-light">{smmBalanceError}</p>
+            ) : (
+              <p className="tabular-nums-mono mt-0.5 text-2xl font-bold text-ink">
+                {loadingSmmBalance && !smmBalance
+                  ? '…'
+                  : smmBalance
+                  ? `${smmBalance.balance} `
+                  : '—'}
+                {smmBalance?.currency && (
+                  <span className="text-sm font-medium text-accent">{smmBalance.currency}</span>
+                )}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <button
+          id="admin-refresh-smm-balance-btn"
+          type="button"
+          onClick={() => loadSmmBalance()}
+          disabled={loadingSmmBalance}
+          className="btn-secondary self-start sm:self-auto"
+        >
+          <RefreshCw size={14} className={loadingSmmBalance ? 'animate-spin' : ''} />
+          <span>{loadingSmmBalance ? 'Checking…' : 'Check Balance'}</span>
+        </button>
+      </section>
 
       {/* Rate Editor & Vouch Manager */}
       <div className="grid gap-6 lg:grid-cols-2">

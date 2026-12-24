@@ -6,6 +6,7 @@ const mongoose = require('mongoose');
 
 const exchangeRoutes = require('./routes/exchange');
 const statsRoutes = require('./routes/stats');
+const smmRoutes = require('./routes/smm');
 const adminAuth = require('./middleware/adminAuth');
 
 const app = express();
@@ -118,6 +119,7 @@ app.get('/api/admin/verify', adminAuth, (req, res) => {
 // Feature routes
 app.use('/api/exchange', requireDatabase, exchangeRoutes);
 app.use('/api/stats', requireDatabase, statsRoutes);
+app.use('/api/smm', smmRoutes);
 
 // 404 handler for unknown routes
 app.use((req, res) => {

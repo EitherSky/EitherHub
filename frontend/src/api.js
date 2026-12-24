@@ -91,6 +91,22 @@ export const api = {
       method: 'DELETE',
       headers: adminHeaders(adminKey),
     }),
+
+  getSmmServices: () => request('/api/smm/services'),
+
+  createSmmOrder: (payload) =>
+    request('/api/smm/order', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getSmmStatus: (orderId) =>
+    request(`/api/smm/status/${encodeURIComponent(String(orderId).trim())}`),
+
+  getSmmBalance: (adminKey) =>
+    request('/api/smm/balance', {
+      headers: adminHeaders(adminKey),
+    }),
 };
 
 export default api;

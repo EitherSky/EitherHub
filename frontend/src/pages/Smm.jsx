@@ -1,129 +1,657 @@
-import React from 'react';
-import { Link } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeftRight,
-  ArrowRight,
+  CheckCircle2,
   ClipboardList,
-  Home,
   Layers,
-  Share2,
-  TrendingUp,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
 } from 'lucide-react';
+import { api } from '../api.js';
 
-const PLANNED_MODULES = [
-  {
-    title: 'Service Catalog',
-    description:
-      'Browse social platforms, categories, per-1,000 rates, min/max quantities, and refill terms.',
-    icon: Layers,
-    status: 'Planned',
-  },
-  {
-    title: 'Order Desk',
-    description:
-      'Submit target links and quantities with instant cost previews before sending orders.',
-    icon: ClipboardList,
-    status: 'Planned',
-  },
-  {
-    title: 'Order Tracking',
-    description:
-      'Monitor start counts, remaining quantity, and live delivery status in one table.',
-    icon: TrendingUp,
-    status: 'Planned',
-  },
-];
+const PAGE_SIZE = 100;
+
+function formatRate(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return String(value ?? '—');
+  if (num === 0) return '0.00';
+  if (num < 0.01) return num.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+  if (num < 1) return num.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+  return num.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  });
+}
+
+function formatInt(value) {
+  const num = Number(value);
+  return Number.isFinite(num) ? num.toLocaleString('en-IN') : '—';
+}
+
+function statusBadgeClass(status) {
+  const normalized = String(status || '').toLowerCase();
+  if (normalized.includes('complete')) {
+    return 'border-sage/30 bg-sage/10 text-sage-light';
+  }
+  if (
+    normalized.includes('cancel') ||
+    normalized.includes('refund') ||
+    normalized.includes('fail') ||
+    normalized.includes('error')
+  ) {
+    return 'border-terracotta/35 bg-terracotta/10 text-terracotta-light';
+  }
+  return 'border-accent/35 bg-accent/10 text-accent-hover';
+}
 
 export default function Smm() {
+  const orderSectionRef = useRef(null);
+
+  const [services, setServices] = useState([]);
+  const [cachedAt, setCachedAt] = useState('');
+  const [loadingServices, setLoadingServices] = useState(true);
+  const [servicesError, setServicesError] = useState('');
+
+  // Filtering
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  // Order form
+  const [orderForm, setOrderForm] = useState({
+    service: '',
+    link: '',
+    quantity: '',
+  });
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [orderError, setOrderError] = useState('');
+  const [orderResult, setOrderResult] = useState(null);
+
+  // Order status check
+  const [statusOrderId, setStatusOrderId] = useState('');
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [statusError, setStatusError] = useState('');
+  const [statusResult, setStatusResult] = useState(null);
+
+  const loadServices = useCallback(async () => {
+    setLoadingServices(true);
+    setServicesError('');
+    try {
+      const data = await api.getSmmServices();
+      const list = Array.isArray(data) ? data : Array.isArray(data?.services) ? data.services : [];
+      setServices(list);
+      setCachedAt(data?.cachedAt || '');
+      setOrderForm((prev) => {
+        if (prev.service || list.length === 0) return prev;
+        return { ...prev, service: String(list[0].service) };
+      });
+    } catch (err) {
+      setServicesError(err.message);
+    } finally {
+      setLoadingServices(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadServices();
+  }, [loadServices]);
+
+  const categories = useMemo(() => {
+    const set = new Set();
+    for (const s of services) {
+      if (s.category) set.add(s.category);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [services]);
+
+  const filteredServices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return services.filter((s) => {
+      if (categoryFilter !== 'ALL' && s.category !== categoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        String(s.service).toLowerCase().includes(q) ||
+        String(s.name || '').toLowerCase().includes(q) ||
+        String(s.category || '').toLowerCase().includes(q)
+      );
+    });
+  }, [services, categoryFilter, searchQuery]);
+
+  const visibleServices = useMemo(
+    () => filteredServices.slice(0, visibleCount),
+    [filteredServices, visibleCount]
+  );
+
+  const selectedService = useMemo(() => {
+    const id = String(orderForm.service || '').trim();
+    if (!id) return null;
+    return services.find((s) => String(s.service) === id) || null;
+  }, [services, orderForm.service]);
+
+  const estimatedCost = useMemo(() => {
+    if (!selectedService) return null;
+    const qty = Number(orderForm.quantity);
+    const rate = Number(selectedService.rate);
+    if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(rate)) return null;
+    return (qty / 1000) * rate;
+  }, [selectedService, orderForm.quantity]);
+
+  function handleSelectService(service) {
+    setOrderForm((prev) => ({
+      ...prev,
+      service: String(service.service),
+      quantity:
+        prev.quantity &&
+        Number(prev.quantity) >= (service.min || 0) &&
+        (!service.max || Number(prev.quantity) <= service.max)
+          ? prev.quantity
+          : service.min > 0
+          ? String(service.min)
+          : prev.quantity,
+    }));
+    setOrderError('');
+    setOrderResult(null);
+    orderSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function handleSubmitOrder(e) {
+    e.preventDefault();
+    setOrderError('');
+    setOrderResult(null);
+
+    const serviceId = Number(orderForm.service);
+    const quantity = Number(orderForm.quantity);
+    const link = orderForm.link.trim();
+
+    if (!Number.isInteger(serviceId) || serviceId <= 0) {
+      setOrderError('Please enter a valid numeric Service ID.');
+      return;
+    }
+    if (!link) {
+      setOrderError('Please enter a target URL.');
+      return;
+    }
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      setOrderError('Quantity must be a positive whole number.');
+      return;
+    }
+    if (selectedService) {
+      if (selectedService.min > 0 && quantity < selectedService.min) {
+        setOrderError(
+          `Minimum quantity for service #${selectedService.service} is ${formatInt(selectedService.min)}.`
+        );
+        return;
+      }
+      if (selectedService.max > 0 && quantity > selectedService.max) {
+        setOrderError(
+          `Maximum quantity for service #${selectedService.service} is ${formatInt(selectedService.max)}.`
+        );
+        return;
+      }
+    }
+
+    setSubmittingOrder(true);
+    try {
+      const result = await api.createSmmOrder({
+        service: serviceId,
+        link,
+        quantity,
+      });
+      setOrderResult(result);
+      setStatusOrderId(String(result.order));
+      setOrderForm((prev) => ({ ...prev, link: '', quantity: '' }));
+    } catch (err) {
+      setOrderError(err.message);
+    } finally {
+      setSubmittingOrder(false);
+    }
+  }
+
+  async function handleCheckStatus(e) {
+    e.preventDefault();
+    const trimmed = statusOrderId.trim();
+    if (!trimmed) {
+      setStatusError('Please enter an Order ID.');
+      return;
+    }
+
+    setCheckingStatus(true);
+    setStatusError('');
+    setStatusResult(null);
+    try {
+      const data = await api.getSmmStatus(trimmed);
+      setStatusResult(data);
+    } catch (err) {
+      setStatusError(err.message);
+    } finally {
+      setCheckingStatus(false);
+    }
+  }
+
   return (
     <div className="space-y-8">
-      {/* Header */}
-      <section className="surface-panel p-6 sm:p-8">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="max-w-2xl space-y-2.5">
-            <div className="inline-flex items-center gap-2 rounded-md border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-ink-muted">
-              <Share2 size={13} className="text-accent" />
-              <span>Workspace Placeholder</span>
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
-              SMM Services
-            </h1>
-            <p className="text-sm leading-relaxed text-ink-muted sm:text-base">
-              Dedicated space for social media marketing tools, service rates, and order tracking.
-              This section is ready for provider integration without affecting Exchange or Admin
-              features.
-            </p>
-          </div>
-
-          <Link to="/exchange" className="btn-secondary shrink-0 self-start">
-            <ArrowLeftRight size={15} />
-            <span>Go to Exchange</span>
-          </Link>
+      {/* Page Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+            SMM Services
+          </h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            Browse live EasySmmPanel services, place orders, and check delivery status.
+          </p>
         </div>
-      </section>
 
-      {/* Planned Modules */}
-      <section className="space-y-4">
-        <h2 className="text-lg font-semibold text-ink">Planned Modules</h2>
-        <div className="grid gap-4 md:grid-cols-3">
-          {PLANNED_MODULES.map(({ title, description, icon: Icon, status }) => (
-            <div key={title} className="surface-panel flex flex-col justify-between p-5">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
-                    <Icon size={18} />
+        <div className="flex items-center gap-3 self-start sm:self-auto">
+          {cachedAt && (
+            <span className="hidden text-xs text-ink-muted sm:inline">
+              Synced {new Date(cachedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={loadServices}
+            disabled={loadingServices}
+            className="btn-secondary"
+          >
+            <RefreshCw size={15} className={loadingServices ? 'animate-spin' : ''} />
+            <span>Refresh Services</span>
+          </button>
+        </div>
+      </div>
+
+      {servicesError && (
+        <div className="rounded-lg border border-terracotta/35 bg-terracotta/10 px-4 py-3 text-sm text-terracotta-light">
+          {servicesError}
+        </div>
+      )}
+
+      {/* Order Form & Order Status Check */}
+      <div ref={orderSectionRef} className="grid gap-6 lg:grid-cols-5 scroll-mt-20">
+        {/* New Order Form */}
+        <section className="surface-panel p-5 sm:p-6 lg:col-span-3">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent">
+            <ClipboardList size={15} />
+            <span>Place New Order</span>
+          </div>
+          <p className="mt-1 text-xs text-ink-muted">
+            Select a service from the catalog below or enter a Service ID directly.
+          </p>
+
+          {orderResult && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sage/30 bg-sage/10 px-4 py-3 text-sm text-sage-light">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 size={16} className="shrink-0" />
+                <span>
+                  Order placed successfully. Order ID:{' '}
+                  <strong className="tabular-nums-mono text-ink">#{orderResult.order}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStatusOrderId(String(orderResult.order))}
+                className="text-xs font-semibold text-accent underline underline-offset-2 hover:text-accent-hover"
+              >
+                Use in Status Check
+              </button>
+            </div>
+          )}
+
+          {orderError && (
+            <div className="mt-4 rounded-lg border border-terracotta/35 bg-terracotta/10 px-4 py-3 text-sm text-terracotta-light">
+              {orderError}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmitOrder} className="mt-5 space-y-4">
+            <div>
+              <label htmlFor="smm-service-id" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                Service ID
+              </label>
+              <input
+                id="smm-service-id"
+                type="number"
+                min="1"
+                step="1"
+                value={orderForm.service}
+                onChange={(e) => setOrderForm((prev) => ({ ...prev, service: e.target.value }))}
+                placeholder="e.g. 1234"
+                className="field-input tabular-nums-mono"
+                required
+              />
+              {selectedService ? (
+                <div className="mt-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <span className="font-medium text-ink">
+                      #{selectedService.service} — {selectedService.name}
+                    </span>
+                    {selectedService.refill && (
+                      <span className="shrink-0 rounded border border-sage/30 bg-sage/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sage-light">
+                        Refill
+                      </span>
+                    )}
                   </div>
-                  <span className="rounded-md border border-line bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink-muted">
-                    {status}
-                  </span>
+                  <p className="mt-1 text-ink-muted">
+                    {selectedService.category} · Rate:{' '}
+                    <span className="tabular-nums-mono text-accent-hover">
+                      {formatRate(selectedService.rate)} / 1K
+                    </span>{' '}
+                    · Min/Max:{' '}
+                    <span className="tabular-nums-mono text-ink">
+                      {formatInt(selectedService.min)} – {formatInt(selectedService.max)}
+                    </span>
+                  </p>
                 </div>
-                <h3 className="text-base font-semibold text-ink">{title}</h3>
-                <p className="text-sm leading-relaxed text-ink-muted">{description}</p>
+              ) : orderForm.service ? (
+                <p className="mt-1.5 text-xs text-ink-muted">
+                  Service ID not found in the loaded catalog. Double-check the ID before ordering.
+                </p>
+              ) : null}
+            </div>
+
+            <div>
+              <label htmlFor="smm-link" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                Target Link
+              </label>
+              <input
+                id="smm-link"
+                type="url"
+                value={orderForm.link}
+                onChange={(e) => setOrderForm((prev) => ({ ...prev, link: e.target.value }))}
+                placeholder="https://instagram.com/..."
+                className="field-input"
+                required
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="smm-quantity" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  Quantity
+                </label>
+                <input
+                  id="smm-quantity"
+                  type="number"
+                  min={selectedService?.min > 0 ? selectedService.min : 1}
+                  max={selectedService?.max > 0 ? selectedService.max : undefined}
+                  step="1"
+                  value={orderForm.quantity}
+                  onChange={(e) => setOrderForm((prev) => ({ ...prev, quantity: e.target.value }))}
+                  placeholder={selectedService?.min > 0 ? String(selectedService.min) : '1000'}
+                  className="field-input tabular-nums-mono"
+                  required
+                />
+                {selectedService && (
+                  <p className="mt-1 text-[11px] text-ink-muted">
+                    Range: {formatInt(selectedService.min)} – {formatInt(selectedService.max)}
+                  </p>
+                )}
+              </div>
+
+              <div className="surface-subtle flex flex-col justify-center px-4 py-3">
+                <span className="text-[11px] uppercase tracking-wider text-ink-muted">
+                  Estimated Cost
+                </span>
+                <p className="tabular-nums-mono mt-1 text-2xl font-bold text-accent-hover">
+                  {estimatedCost !== null ? formatRate(estimatedCost) : '—'}
+                </p>
+                <span className="mt-0.5 text-[11px] text-ink-muted">
+                  {selectedService ? 'Based on provider rate / 1K' : 'Select a service to estimate'}
+                </span>
               </div>
             </div>
-          ))}
-        </div>
-      </section>
 
-      {/* Ready-to-wire Panel Layout */}
-      <section className="surface-panel p-6">
-        <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-          <div className="max-w-xl space-y-2">
-            <h2 className="text-lg font-semibold text-ink">Service Panel Status</h2>
-            <p className="text-sm leading-relaxed text-ink-muted">
-              No SMM provider is connected yet. Once backend endpoints are configured, service
-              categories, pricing, and order submission controls will appear here.
-            </p>
-          </div>
-
-          <div className="surface-subtle grid grid-cols-2 gap-4 p-4 sm:min-w-[280px]">
-            <div>
-              <span className="block text-xs text-ink-muted">Provider Status</span>
-              <span className="mt-1 inline-flex items-center gap-2 text-sm font-medium text-ink">
-                <span className="h-2 w-2 rounded-full bg-accent" />
-                Not Configured
-              </span>
+            <div className="pt-1">
+              <button
+                id="smm-submit-order-btn"
+                type="submit"
+                disabled={submittingOrder}
+                className="btn-primary w-full sm:w-auto"
+              >
+                <Send size={16} />
+                <span>{submittingOrder ? 'Placing Order…' : 'Submit Order'}</span>
+              </button>
             </div>
+          </form>
+        </section>
+
+        {/* Order Status Check */}
+        <section className="surface-panel flex flex-col p-5 sm:p-6 lg:col-span-2">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent">
+            <Search size={15} />
+            <span>Order Status Check</span>
+          </div>
+          <p className="mt-1 text-xs text-ink-muted">
+            Enter an Order ID to view live delivery progress from EasySmmPanel.
+          </p>
+
+          <form onSubmit={handleCheckStatus} className="mt-5 space-y-3">
             <div>
-              <span className="block text-xs text-ink-muted">Active Services</span>
-              <span className="tabular-nums-mono mt-1 block text-sm font-medium text-ink">0</span>
+              <label htmlFor="smm-status-order-id" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                Order ID
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="smm-status-order-id"
+                  type="text"
+                  value={statusOrderId}
+                  onChange={(e) => setStatusOrderId(e.target.value)}
+                  placeholder="Enter order ID"
+                  className="field-input tabular-nums-mono"
+                  required
+                />
+                <button
+                  id="smm-check-status-btn"
+                  type="submit"
+                  disabled={checkingStatus}
+                  className="btn-primary shrink-0"
+                >
+                  {checkingStatus ? 'Checking…' : 'Check'}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {statusError && (
+            <div className="mt-4 rounded-lg border border-terracotta/35 bg-terracotta/10 px-3.5 py-2.5 text-xs text-terracotta-light">
+              {statusError}
+            </div>
+          )}
+
+          {statusResult ? (
+            <div className="surface-subtle mt-5 space-y-2.5 p-4 text-sm">
+              <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+                <span className="text-ink-muted">Order ID</span>
+                <span className="tabular-nums-mono font-semibold text-ink">
+                  #{statusResult.order}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+                <span className="text-ink-muted">Status</span>
+                <span
+                  className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${statusBadgeClass(
+                    statusResult.status
+                  )}`}
+                >
+                  {statusResult.status}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+                <span className="text-ink-muted">Charge</span>
+                <span className="tabular-nums-mono text-ink">
+                  {statusResult.charge !== null ? statusResult.charge : '—'}
+                  {statusResult.currency ? ` ${statusResult.currency}` : ''}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+                <span className="text-ink-muted">Start Count</span>
+                <span className="tabular-nums-mono text-ink">
+                  {statusResult.start_count !== null ? formatInt(statusResult.start_count) : '—'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted">Remains</span>
+                <span className="tabular-nums-mono text-accent-hover">
+                  {statusResult.remains !== null ? formatInt(statusResult.remains) : '—'}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="surface-subtle mt-5 flex flex-1 items-center justify-center p-6 text-center text-xs text-ink-muted">
+              Status details (status, charge, start count, remains) will appear here after lookup.
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Live Services Catalog */}
+      <section className="surface-panel overflow-hidden">
+        <div className="border-b border-line px-5 py-4">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <Layers size={17} className="text-accent" />
+                <h2 className="text-lg font-semibold text-ink">Service Catalog</h2>
+              </div>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                {loadingServices && services.length === 0
+                  ? 'Loading live services…'
+                  : `Showing ${visibleServices.length} of ${filteredServices.length} matching services (${services.length} total).`}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <div className="relative sm:w-64">
+                <Search
+                  size={15}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted"
+                />
+                <input
+                  id="smm-search-input"
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setVisibleCount(PAGE_SIZE);
+                  }}
+                  placeholder="Search ID, name, or category"
+                  className="field-input py-2 pl-9 text-xs sm:text-sm"
+                />
+              </div>
+
+              <select
+                id="smm-category-filter"
+                value={categoryFilter}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  setVisibleCount(PAGE_SIZE);
+                }}
+                aria-label="Filter by category"
+                className="field-input py-2 text-xs sm:w-60 sm:text-sm"
+              >
+                <option value="ALL" className="bg-surface text-ink">
+                  All Categories ({categories.length})
+                </option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat} className="bg-surface text-ink">
+                    {cat}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         </div>
 
-        <div className="mt-6 flex flex-wrap gap-3 border-t border-line pt-5">
-          <Link to="/" className="btn-secondary">
-            <Home size={15} />
-            <span>Back to Home</span>
-          </Link>
-          <Link
-            to="/admin"
-            className="inline-flex items-center gap-1.5 px-2 py-2 text-sm font-medium text-accent transition-colors hover:text-accent-hover"
-          >
-            <span>Open Admin Console</span>
-            <ArrowRight size={15} />
-          </Link>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[780px] text-left text-sm">
+            <thead>
+              <tr className="border-b border-line bg-canvas text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                <th className="px-5 py-3">ID</th>
+                <th className="px-5 py-3">Service</th>
+                <th className="px-5 py-3">Rate / 1K</th>
+                <th className="px-5 py-3">Min / Max</th>
+                <th className="px-5 py-3">Refill</th>
+                <th className="px-5 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            {visibleServices.length > 0 && (
+              <tbody className="divide-y divide-line">
+                {visibleServices.map((service) => {
+                  const isSelected = String(orderForm.service) === String(service.service);
+                  return (
+                    <tr
+                      key={service.service}
+                      className={`transition-colors ${
+                        isSelected ? 'bg-elevated' : 'hover:bg-elevated/60'
+                      }`}
+                    >
+                      <td className="tabular-nums-mono whitespace-nowrap px-5 py-3.5 text-xs font-semibold text-accent">
+                        #{service.service}
+                      </td>
+                      <td className="max-w-[380px] px-5 py-3.5">
+                        <p className="font-medium leading-snug text-ink">{service.name}</p>
+                        <p className="mt-0.5 truncate text-xs text-ink-muted">{service.category}</p>
+                      </td>
+                      <td className="tabular-nums-mono whitespace-nowrap px-5 py-3.5 font-medium text-ink">
+                        {formatRate(service.rate)}
+                      </td>
+                      <td className="tabular-nums-mono whitespace-nowrap px-5 py-3.5 text-xs text-ink-muted">
+                        {formatInt(service.min)} / {formatInt(service.max)}
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5">
+                        {service.refill ? (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-sage/30 bg-sage/10 px-2 py-0.5 text-xs font-medium text-sage-light">
+                            <ShieldCheck size={12} />
+                            Refill
+                          </span>
+                        ) : (
+                          <span className="text-xs text-ink-muted">—</span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectService(service)}
+                          className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                            isSelected
+                              ? 'bg-accent text-canvas hover:bg-accent-hover'
+                              : 'border border-line bg-canvas text-ink hover:border-accent/60 hover:bg-elevated'
+                          }`}
+                        >
+                          {isSelected ? 'Selected' : 'Select'}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            )}
+          </table>
         </div>
+
+        {visibleServices.length === 0 && (
+          <div className="px-5 py-10 text-center text-sm text-ink-muted">
+            {loadingServices
+              ? 'Loading services from EasySmmPanel…'
+              : servicesError
+              ? 'Services could not be loaded. Check SMM_API_KEY configuration on the backend.'
+              : 'No services match your current search or category filter.'}
+          </div>
+        )}
+
+        {filteredServices.length > visibleCount && (
+          <div className="border-t border-line px-5 py-4 text-center">
+            <button
+              type="button"
+              onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+              className="btn-secondary"
+            >
+              Show More ({filteredServices.length - visibleCount} remaining)
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );
