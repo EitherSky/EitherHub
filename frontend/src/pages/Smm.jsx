@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { Calculator, RefreshCw, X, Zap } from 'lucide-react';
+import { RefreshCw, X, Zap } from 'lucide-react';
 import { api } from '../api.js';
 import { useDataCache } from '../context/DataCacheContext.jsx';
 import { evaluateExpression } from '../utils/parseExpression.js';
@@ -14,7 +14,6 @@ const DEFAULT_FEATURED_RATES = [
   { key: 'shares', label: 'Instagram Shares', rate: 3 },
 ];
 
-const QUANTITY_PRESETS = [500, 1000, 2500, 5000, 10000];
 const SMM_QUICK_REGEX = /^([^\d+-]+?)(?:\s*[:=]\s*|\s+)([+-]?\s*(?:\d|\.\d)[0-9+\-.\s]*)$/;
 
 function formatRate(value) {
@@ -27,15 +26,6 @@ function formatRate(value) {
 }
 
 function formatCost(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return '—';
-  return `₹${num.toLocaleString('en-IN', {
-    minimumFractionDigits: Number.isInteger(num) ? 0 : 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
-function formatPreviewCost(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return '—';
   return `₹${num.toLocaleString('en-IN', {
@@ -110,7 +100,7 @@ function parseSmmQuickPaste(raw, rates) {
       service: null,
       quantity: null,
       cost: null,
-      error: 'Use format: followers 1000+500',
+      error: 'Use format: followers 1500 or views 5000+5000',
     };
   }
 
@@ -169,7 +159,7 @@ const FeaturedRateCard = memo(function FeaturedRateCard({ item, isSelected, onSe
   return (
     <button
       type="button"
-      onClick={() => onSelect(item.key)}
+      onClick={() => onSelect(item)}
       className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition-colors ${
         isSelected
           ? 'border-accent bg-elevated'
@@ -192,11 +182,7 @@ export default function Smm() {
   const [rates, setRates] = useState(initialRates);
   const [loading, setLoading] = useState(() => !cache.getSmmFeaturedRates());
   const [error, setError] = useState('');
-
-  // Cost calculator & quick paste state
   const [quickPaste, setQuickPaste] = useState('');
-  const [selectedKey, setSelectedKey] = useState(() => initialRates[0]?.key || '');
-  const [quantity, setQuantity] = useState('1000');
 
   const loadFeaturedRates = useCallback(
     async (force = false) => {
@@ -204,9 +190,6 @@ export default function Smm() {
         const cached = cache.getSmmFeaturedRates();
         if (cached && cached.length > 0) {
           setRates(cached);
-          setSelectedKey((prev) =>
-            cached.some((item) => item.key === prev) ? prev : cached[0].key
-          );
           setLoading(false);
           return;
         }
@@ -222,9 +205,6 @@ export default function Smm() {
             : DEFAULT_FEATURED_RATES;
         cache.setSmmFeaturedRates(list);
         setRates(list);
-        setSelectedKey((prev) =>
-          list.some((item) => item.key === prev) ? prev : list[0].key
-        );
       } catch (err) {
         setError(err.message);
       } finally {
@@ -238,37 +218,15 @@ export default function Smm() {
     loadFeaturedRates(false);
   }, [loadFeaturedRates]);
 
-  const handleSelectRate = useCallback((key) => {
-    setSelectedKey(key);
-  }, []);
-
-  const quickPreview = useMemo(
+  const parsed = useMemo(
     () => parseSmmQuickPaste(quickPaste, rates),
     [quickPaste, rates]
   );
 
-  function handleQuickPasteChange(value) {
-    setQuickPaste(value);
-    const parsed = parseSmmQuickPaste(value, rates);
-    if (parsed?.valid && parsed.service && parsed.quantity > 0) {
-      setSelectedKey(parsed.service.key);
-      setQuantity(String(parsed.quantity));
-    }
-  }
-
-  const selectedService = useMemo(() => {
-    return rates.find((item) => item.key === selectedKey) || rates[0] || null;
-  }, [rates, selectedKey]);
-
-  const estimatedCost = useMemo(() => {
-    if (!selectedService) return null;
-    const qty = Number(quantity);
-    const rate = Number(selectedService.rate);
-    if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(rate) || rate < 0) {
-      return null;
-    }
-    return (qty / 1000) * rate;
-  }, [selectedService, quantity]);
+  const handleSelectRate = useCallback((item) => {
+    const token = normalizeToken(item.key) || normalizeToken(item.label) || item.key;
+    setQuickPaste(`${token} 1000`);
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -279,7 +237,7 @@ export default function Smm() {
             SMM Rates
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Current Instagram service rates per 1,000.
+            Paste a service and quantity for an instant INR cost estimate.
           </p>
         </div>
 
@@ -300,76 +258,98 @@ export default function Smm() {
         </div>
       )}
 
-      {/* Quick Paste */}
-      <section className="surface-panel p-4 sm:p-5" aria-label="Quick paste SMM calculator">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <label
-            htmlFor="smm-quick-paste"
-            className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted"
-          >
-            <Zap size={13} className="text-ink" />
-            <span>Quick Paste</span>
-          </label>
-          <span className="text-[11px] text-ink-muted">
-            e.g. followers 1000+500
-          </span>
-        </div>
+      {/* Quick Paste + Instant Estimated Cost */}
+      <section className="surface-panel p-5 sm:p-6" aria-label="Quick paste SMM calculator">
+        <div className="grid gap-4 md:grid-cols-[1fr_220px] md:items-stretch">
+          <div className="flex flex-col justify-center">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="smm-quick-paste"
+                className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted"
+              >
+                <Zap size={13} className="text-ink" />
+                <span>Quick Paste</span>
+              </label>
+              <span className="text-[11px] text-ink-muted">
+                followers 1500 · views 5000+5000
+              </span>
+            </div>
 
-        <div className="relative">
-          <input
-            id="smm-quick-paste"
-            type="text"
-            value={quickPaste}
-            onChange={(e) => handleQuickPasteChange(e.target.value)}
-            placeholder="followers 1000+500, likes 5000, views 10000"
-            autoComplete="off"
-            spellCheck={false}
-            className="field-input h-[42px] pr-9 text-sm"
-          />
-          {quickPaste && (
-            <button
-              type="button"
-              onClick={() => setQuickPaste('')}
-              aria-label="Clear quick paste"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:bg-elevated hover:text-ink"
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
+            <div className="relative">
+              <input
+                id="smm-quick-paste"
+                type="text"
+                value={quickPaste}
+                onChange={(e) => setQuickPaste(e.target.value)}
+                placeholder="followers 1500, likes 5000, views 5000+5000"
+                autoComplete="off"
+                spellCheck={false}
+                className="field-input h-[48px] pr-10 text-base"
+              />
+              {quickPaste && (
+                <button
+                  type="button"
+                  onClick={() => setQuickPaste('')}
+                  aria-label="Clear quick paste"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:bg-elevated hover:text-ink"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
 
-        {quickPreview && (
-          <div className="mt-2 min-h-[20px] text-xs">
-            {quickPreview.service && quickPreview.quantity !== null && quickPreview.cost !== null ? (
-              <p className="tabular-nums-mono text-ink-muted">
-                <span className="font-medium text-ink">{quickPreview.service.label}</span>
-                {' × '}
-                <span>{quickPreview.quantity.toLocaleString('en-IN')}</span>
-                {' → '}
-                <span className="font-semibold text-success-light">
-                  {formatPreviewCost(quickPreview.cost)}
-                </span>
-                {quickPreview.partial && (
-                  <span className="ml-2 font-sans text-ink-muted">
-                    (keep typing after + / -)
-                  </span>
+            {parsed && (
+              <div className="mt-2 min-h-[18px] text-xs">
+                {parsed.service && parsed.quantity !== null && parsed.cost !== null ? (
+                  <p className="tabular-nums-mono text-ink-muted">
+                    <span className="font-medium text-ink">{parsed.service.label}</span>
+                    {' × '}
+                    <span>{parsed.quantity.toLocaleString('en-IN')}</span>
+                    {' @ ₹'}
+                    <span>{formatRate(parsed.service.rate)}</span>
+                    {' / 1K'}
+                    {parsed.partial && (
+                      <span className="ml-2 font-sans text-ink-muted">
+                        (keep typing after + / -)
+                      </span>
+                    )}
+                  </p>
+                ) : (
+                  <p className={parsed.partial ? 'text-ink-muted' : 'text-danger-light'}>
+                    {parsed.error}
+                  </p>
                 )}
-              </p>
-            ) : (
-              <p className="text-danger-light">{quickPreview.error}</p>
+              </div>
             )}
           </div>
-        )}
+
+          <div className="surface-subtle flex flex-col justify-center px-4 py-3">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+              Estimated Cost (₹)
+            </span>
+            <p
+              id="smm-calc-total"
+              className="tabular-nums-mono mt-1 text-3xl font-bold leading-tight text-ink"
+            >
+              {parsed?.cost !== null && parsed?.cost !== undefined
+                ? formatCost(parsed.cost)
+                : '—'}
+            </p>
+            <span className="mt-0.5 truncate text-[11px] text-ink-muted">
+              {parsed?.service ? parsed.service.label : 'Paste or tap a service below'}
+            </span>
+          </div>
+        </div>
       </section>
 
-      {/* Featured Instagram Rates Grid */}
+      {/* Featured Instagram Rates Grid (MongoDB-backed only) */}
       <section className="surface-panel p-5" aria-label="Featured Instagram rates">
         <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
             Featured Instagram Rates
           </h2>
           <span className="text-[11px] text-ink-muted">
-            All prices per 1K · Tap to calculate
+            All prices per 1K · Tap to fill
           </span>
         </div>
 
@@ -378,82 +358,9 @@ export default function Smm() {
             <FeaturedRateCard
               key={item.key}
               item={item}
-              isSelected={selectedService?.key === item.key}
+              isSelected={parsed?.service?.key === item.key}
               onSelect={handleSelectRate}
             />
-          ))}
-        </div>
-      </section>
-
-      {/* Cost Calculator */}
-      <section className="surface-panel p-5 sm:p-6" aria-label="Cost calculator">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-          <Calculator size={15} className="text-ink" />
-          <span>Cost Calculator</span>
-        </div>
-
-        <div className="mt-4 grid gap-4 md:grid-cols-3 md:items-end">
-          <div>
-            <label htmlFor="smm-calc-service" className="mb-1.5 block text-xs font-medium text-ink-muted">
-              Service
-            </label>
-            <select
-              id="smm-calc-service"
-              value={selectedService?.key || ''}
-              onChange={(e) => setSelectedKey(e.target.value)}
-              className="field-input h-[44px]"
-            >
-              {rates.map((item) => (
-                <option key={item.key} value={item.key} className="bg-surface text-ink">
-                  {item.label} (₹{formatRate(item.rate)} / 1K)
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="smm-calc-quantity" className="mb-1.5 block text-xs font-medium text-ink-muted">
-              Quantity
-            </label>
-            <input
-              id="smm-calc-quantity"
-              type="number"
-              min="1"
-              step="1"
-              value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
-              placeholder="1000"
-              className="field-input tabular-nums-mono h-[44px]"
-            />
-          </div>
-
-          <div className="surface-subtle flex h-[64px] flex-col justify-center px-4 md:h-auto md:py-2.5">
-            <span className="text-[11px] uppercase tracking-wider text-ink-muted">
-              Estimated Cost
-            </span>
-            <p
-              id="smm-calc-total"
-              className="tabular-nums-mono text-2xl font-bold leading-tight text-ink"
-            >
-              {formatCost(estimatedCost)}
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-3 flex flex-wrap gap-2">
-          {QUANTITY_PRESETS.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => setQuantity(String(preset))}
-              className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                Number(quantity) === preset
-                  ? 'border-accent bg-accent text-canvas'
-                  : 'border-line bg-canvas text-ink-muted hover:bg-elevated hover:text-ink'
-              }`}
-            >
-              {preset.toLocaleString('en-IN')}
-            </button>
           ))}
         </div>
       </section>

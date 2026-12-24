@@ -522,6 +522,7 @@ export default function Admin() {
         baseMarketRate: String(updated.baseMarketRate),
       });
       cache.invalidate('rates');
+      cache.setRates(updated);
       cache.invalidate('stats');
       flashNotice('Exchange rates updated.');
     } catch (err) {
@@ -729,201 +730,141 @@ export default function Admin() {
         </div>
       )}
 
-      {/* SMM Provider Balance & Pricing */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <section className="surface-panel flex flex-col justify-between gap-4 p-5 sm:p-6">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium uppercase tracking-wider text-ink-muted">
-                SMM Provider Balance
-              </p>
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
-                <Wallet size={17} />
-              </div>
-            </div>
+      {/* Rate Editor & Vouch Manager */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="surface-panel p-5 sm:p-6">
+          <h2 className="text-lg font-semibold text-ink">Exchange Rates</h2>
+          <p className="mt-1 text-xs text-ink-muted">Updates apply immediately across the Exchange calculator.</p>
 
-            {smmBalanceError ? (
-              <p className="text-xs leading-relaxed text-danger-light">{smmBalanceError}</p>
-            ) : (
+          <form onSubmit={handleSaveRates} className="mt-5 space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <p className="tabular-nums-mono text-3xl font-bold text-ink">
-                  {loadingSmmBalance && !smmBalance
-                    ? '…'
-                    : smmBalance
-                    ? `${smmBalance.balance} `
-                    : '—'}
-                  {smmBalance?.currency && (
-                    <span className="text-sm font-medium text-accent">{smmBalance.currency}</span>
-                  )}
-                </p>
-                <p className="mt-1 text-xs text-ink-muted">Live EasySmmPanel account balance.</p>
-              </div>
-            )}
-          </div>
-
-          <button
-            id="admin-refresh-smm-balance-btn"
-            type="button"
-            onClick={() => loadSmmBalance()}
-            disabled={loadingSmmBalance}
-            className="btn-secondary w-full"
-          >
-            <RefreshCw size={14} />
-            <span>{loadingSmmBalance ? 'Checking…' : 'Check Balance'}</span>
-          </button>
-        </section>
-
-        <section className="surface-panel p-5 sm:p-6 lg:col-span-2">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-ink">SMM Pricing &amp; Rates</h2>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Public <code className="rounded border border-line bg-elevated px-1 py-0.5 text-[11px] text-ink">/smm</code> rates apply custom overrides first, then global markup %.
-              </p>
-            </div>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
-              <Percent size={17} />
-            </div>
-          </div>
-
-          {smmPricingNotice && (
-            <div className="mt-3 flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success-light">
-              <CheckCircle2 size={14} className="shrink-0" />
-              <span>{smmPricingNotice}</span>
-            </div>
-          )}
-
-          {smmPricingError && (
-            <div className="mt-3 rounded-lg border border-danger/35 bg-danger/10 px-3 py-2 text-xs text-danger-light">
-              {smmPricingError}
-            </div>
-          )}
-
-          {/* Global Markup % */}
-          <form onSubmit={handleSaveSmmMarkup} className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
-            <div className="flex-1 sm:max-w-[220px]">
-              <label htmlFor="smm-markup-input" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                Global Markup (%)
-              </label>
-              <div className="relative">
+                <label htmlFor="rate-i2c" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  I2C Rate (₹ / $1)
+                </label>
                 <input
-                  id="smm-markup-input"
+                  id="rate-i2c"
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  value={ratesForm.i2cRate}
+                  onChange={(e) => setRatesForm((p) => ({ ...p, i2cRate: e.target.value }))}
+                  className="field-input tabular-nums-mono"
+                  required
+                />
+              </div>
+
+              <div>
+                <label htmlFor="rate-c2i" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  C2I Rate (₹ / $1)
+                </label>
+                <input
+                  id="rate-c2i"
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  value={ratesForm.c2iRate}
+                  onChange={(e) => setRatesForm((p) => ({ ...p, c2iRate: e.target.value }))}
+                  className="field-input tabular-nums-mono"
+                  required
+                />
+              </div>
+
+              <div>
+                <label htmlFor="rate-fee" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  C2C Fee (%)
+                </label>
+                <input
+                  id="rate-fee"
                   type="number"
                   step="any"
                   min="0"
-                  max="1000"
-                  value={smmMarkupInput}
-                  onChange={(e) => setSmmMarkupInput(e.target.value)}
-                  className="field-input tabular-nums-mono pr-8"
-                  placeholder="20"
+                  max="99.99"
+                  value={ratesForm.c2cFeePercent}
+                  onChange={(e) => setRatesForm((p) => ({ ...p, c2cFeePercent: e.target.value }))}
+                  className="field-input tabular-nums-mono"
                   required
                 />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted">
-                  %
-                </span>
+              </div>
+
+              <div>
+                <label htmlFor="rate-base" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  Base Market Rate (₹ / $1)
+                </label>
+                <input
+                  id="rate-base"
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  value={ratesForm.baseMarketRate}
+                  onChange={(e) => setRatesForm((p) => ({ ...p, baseMarketRate: e.target.value }))}
+                  className="field-input tabular-nums-mono"
+                  required
+                />
               </div>
             </div>
-            <button
-              id="save-smm-markup-btn"
-              type="submit"
-              disabled={savingSmmPricing || loadingSmmPricing}
-              className="btn-primary shrink-0"
-            >
-              <Save size={15} />
-              <span>{savingSmmPricing ? 'Saving…' : 'Save Markup'}</span>
+
+            <button id="save-rates-btn" type="submit" disabled={savingRates} className="btn-primary">
+              <Save size={16} />
+              <span>{savingRates ? 'Saving…' : 'Save Rates'}</span>
             </button>
           </form>
+        </section>
 
-          {/* Custom Rate per 1K Override */}
-          <div className="mt-5 border-t border-line pt-4">
-            <p className="mb-2.5 text-xs font-medium text-ink-muted">
-              Custom Rate Override per 1K
+        <section className="surface-panel flex flex-col justify-between p-5 sm:p-6">
+          <div>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-ink">Vouches &amp; Followers</h2>
+              <Award size={20} className="text-accent" />
+            </div>
+            <p className="mt-1 text-xs text-ink-muted">
+              Increment vouches by 1 or override with an exact count.
             </p>
-            <form onSubmit={handleSaveCustomRate} className="grid gap-2.5 sm:grid-cols-[1fr_1fr_auto]">
+
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <div className="surface-subtle p-4">
+                <span className="text-xs text-ink-muted">Current Vouches</span>
+                <p className="tabular-nums-mono mt-1 text-3xl font-bold text-ink">
+                  {stats.vouchCount}
+                </p>
+              </div>
+              <div className="surface-subtle p-4">
+                <span className="text-xs text-ink-muted">Followers</span>
+                <p className="tabular-nums-mono mt-1 text-3xl font-bold text-accent">
+                  {stats.followCount}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5 space-y-3">
+            <button
+              id="admin-plus-vouch-btn"
+              type="button"
+              onClick={handleIncrementVouch}
+              disabled={updatingVouch}
+              className="btn-primary w-full"
+            >
+              <Plus size={17} />
+              <span>{updatingVouch ? 'Updating…' : '+1 Vouch'}</span>
+            </button>
+
+            <form onSubmit={handleSetCustomVouch} className="flex gap-2">
               <input
-                id="smm-custom-service-id"
+                id="custom-vouch-input"
                 type="number"
-                min="1"
+                min="0"
                 step="1"
-                value={customRateServiceId}
-                onChange={(e) => setCustomRateServiceId(e.target.value)}
-                placeholder="Service ID"
-                className="field-input tabular-nums-mono py-2 text-sm"
+                value={customVouch}
+                onChange={(e) => setCustomVouch(e.target.value)}
+                placeholder="Custom vouch count"
+                className="field-input tabular-nums-mono"
                 required
               />
-              <input
-                id="smm-custom-rate-value"
-                type="number"
-                min="0.0001"
-                step="any"
-                value={customRateValue}
-                onChange={(e) => setCustomRateValue(e.target.value)}
-                placeholder="Custom rate / 1K"
-                className="field-input tabular-nums-mono py-2 text-sm"
-                required
-              />
-              <button
-                id="save-smm-custom-rate-btn"
-                type="submit"
-                disabled={savingSmmPricing || loadingSmmPricing}
-                className="btn-secondary shrink-0 py-2"
-              >
-                <Plus size={15} />
-                <span>Set Rate</span>
+              <button type="submit" disabled={updatingVouch} className="btn-secondary shrink-0">
+                Set Count
               </button>
             </form>
-
-            {Object.keys(smmCustomRates).length > 0 ? (
-              <div className="mt-3 max-h-40 space-y-1.5 overflow-y-auto pr-1">
-                {Object.entries(smmCustomRates)
-                  .sort(([a], [b]) => Number(a) - Number(b))
-                  .map(([serviceId, rate]) => (
-                    <div
-                      key={serviceId}
-                      className="surface-subtle flex items-center justify-between gap-3 px-3 py-2 text-xs"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span className="tabular-nums-mono font-semibold text-accent">
-                          #{serviceId}
-                        </span>
-                        <span className="tabular-nums-mono text-ink">
-                          {rate} <span className="text-ink-muted">/ 1K</span>
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCustomRateServiceId(serviceId);
-                            setCustomRateValue(String(rate));
-                          }}
-                          title={`Edit custom rate for #${serviceId}`}
-                          aria-label={`Edit custom rate for #${serviceId}`}
-                          className="rounded-md p-1.5 text-ink-muted transition-colors hover:bg-elevated hover:text-ink"
-                        >
-                          <Pencil size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCustomRate(serviceId)}
-                          disabled={savingSmmPricing}
-                          title={`Remove custom rate for #${serviceId}`}
-                          aria-label={`Remove custom rate for #${serviceId}`}
-                          className="rounded-md p-1.5 text-danger-light transition-colors hover:bg-danger/15 disabled:opacity-50"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-              </div>
-            ) : (
-              <p className="mt-3 text-xs text-ink-muted">
-                {loadingSmmPricing
-                  ? 'Loading pricing settings…'
-                  : 'No custom overrides yet. All services use the global markup %.'}
-              </p>
-            )}
           </div>
         </section>
       </div>
@@ -1120,141 +1061,201 @@ export default function Admin() {
         </form>
       </section>
 
-      {/* Rate Editor & Vouch Manager */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section className="surface-panel p-5 sm:p-6">
-          <h2 className="text-lg font-semibold text-ink">Rate Editor</h2>
-          <p className="mt-1 text-xs text-ink-muted">Updates apply immediately across the Exchange calculator.</p>
-
-          <form onSubmit={handleSaveRates} className="mt-5 space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="rate-i2c" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                  I2C Rate (₹ / $1)
-                </label>
-                <input
-                  id="rate-i2c"
-                  type="number"
-                  step="any"
-                  min="0.01"
-                  value={ratesForm.i2cRate}
-                  onChange={(e) => setRatesForm((p) => ({ ...p, i2cRate: e.target.value }))}
-                  className="field-input tabular-nums-mono"
-                  required
-                />
-              </div>
-
-              <div>
-                <label htmlFor="rate-c2i" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                  C2I Rate (₹ / $1)
-                </label>
-                <input
-                  id="rate-c2i"
-                  type="number"
-                  step="any"
-                  min="0.01"
-                  value={ratesForm.c2iRate}
-                  onChange={(e) => setRatesForm((p) => ({ ...p, c2iRate: e.target.value }))}
-                  className="field-input tabular-nums-mono"
-                  required
-                />
-              </div>
-
-              <div>
-                <label htmlFor="rate-fee" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                  C2C Fee (%)
-                </label>
-                <input
-                  id="rate-fee"
-                  type="number"
-                  step="any"
-                  min="0"
-                  max="99.99"
-                  value={ratesForm.c2cFeePercent}
-                  onChange={(e) => setRatesForm((p) => ({ ...p, c2cFeePercent: e.target.value }))}
-                  className="field-input tabular-nums-mono"
-                  required
-                />
-              </div>
-
-              <div>
-                <label htmlFor="rate-base" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                  Base Market Rate (₹ / $1)
-                </label>
-                <input
-                  id="rate-base"
-                  type="number"
-                  step="any"
-                  min="0.01"
-                  value={ratesForm.baseMarketRate}
-                  onChange={(e) => setRatesForm((p) => ({ ...p, baseMarketRate: e.target.value }))}
-                  className="field-input tabular-nums-mono"
-                  required
-                />
+      {/* SMM Provider Balance & Pricing */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <section className="surface-panel flex flex-col justify-between gap-4 p-5 sm:p-6">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium uppercase tracking-wider text-ink-muted">
+                SMM Provider Balance
+              </p>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
+                <Wallet size={17} />
               </div>
             </div>
 
-            <button id="save-rates-btn" type="submit" disabled={savingRates} className="btn-primary">
-              <Save size={16} />
-              <span>{savingRates ? 'Saving…' : 'Save Rates'}</span>
-            </button>
-          </form>
+            {smmBalanceError ? (
+              <p className="text-xs leading-relaxed text-danger-light">{smmBalanceError}</p>
+            ) : (
+              <div>
+                <p className="tabular-nums-mono text-3xl font-bold text-ink">
+                  {loadingSmmBalance && !smmBalance
+                    ? '…'
+                    : smmBalance
+                    ? `${smmBalance.balance} `
+                    : '—'}
+                  {smmBalance?.currency && (
+                    <span className="text-sm font-medium text-accent">{smmBalance.currency}</span>
+                  )}
+                </p>
+                <p className="mt-1 text-xs text-ink-muted">Live EasySmmPanel account balance.</p>
+              </div>
+            )}
+          </div>
+
+          <button
+            id="admin-refresh-smm-balance-btn"
+            type="button"
+            onClick={() => loadSmmBalance()}
+            disabled={loadingSmmBalance}
+            className="btn-secondary w-full"
+          >
+            <RefreshCw size={14} />
+            <span>{loadingSmmBalance ? 'Checking…' : 'Check Balance'}</span>
+          </button>
         </section>
 
-        <section className="surface-panel flex flex-col justify-between p-5 sm:p-6">
-          <div>
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-ink">Vouches &amp; Followers</h2>
-              <Award size={20} className="text-accent" />
+        <section className="surface-panel p-5 sm:p-6 lg:col-span-2">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-ink">SMM Pricing &amp; Rates</h2>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Public <code className="rounded border border-line bg-elevated px-1 py-0.5 text-[11px] text-ink">/smm</code> rates apply custom overrides first, then global markup %.
+              </p>
             </div>
-            <p className="mt-1 text-xs text-ink-muted">
-              Increment vouches by 1 or override with an exact count.
-            </p>
-
-            <div className="mt-5 grid grid-cols-2 gap-3">
-              <div className="surface-subtle p-4">
-                <span className="text-xs text-ink-muted">Current Vouches</span>
-                <p className="tabular-nums-mono mt-1 text-3xl font-bold text-ink">
-                  {stats.vouchCount}
-                </p>
-              </div>
-              <div className="surface-subtle p-4">
-                <span className="text-xs text-ink-muted">Followers</span>
-                <p className="tabular-nums-mono mt-1 text-3xl font-bold text-accent">
-                  {stats.followCount}
-                </p>
-              </div>
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
+              <Percent size={17} />
             </div>
           </div>
 
-          <div className="mt-5 space-y-3">
-            <button
-              id="admin-plus-vouch-btn"
-              type="button"
-              onClick={handleIncrementVouch}
-              disabled={updatingVouch}
-              className="btn-primary w-full"
-            >
-              <Plus size={17} />
-              <span>{updatingVouch ? 'Updating…' : '+1 Vouch'}</span>
-            </button>
+          {smmPricingNotice && (
+            <div className="mt-3 flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success-light">
+              <CheckCircle2 size={14} className="shrink-0" />
+              <span>{smmPricingNotice}</span>
+            </div>
+          )}
 
-            <form onSubmit={handleSetCustomVouch} className="flex gap-2">
+          {smmPricingError && (
+            <div className="mt-3 rounded-lg border border-danger/35 bg-danger/10 px-3 py-2 text-xs text-danger-light">
+              {smmPricingError}
+            </div>
+          )}
+
+          {/* Global Markup % */}
+          <form onSubmit={handleSaveSmmMarkup} className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="flex-1 sm:max-w-[220px]">
+              <label htmlFor="smm-markup-input" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                Global Markup (%)
+              </label>
+              <div className="relative">
+                <input
+                  id="smm-markup-input"
+                  type="number"
+                  step="any"
+                  min="0"
+                  max="1000"
+                  value={smmMarkupInput}
+                  onChange={(e) => setSmmMarkupInput(e.target.value)}
+                  className="field-input tabular-nums-mono pr-8"
+                  placeholder="20"
+                  required
+                />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted">
+                  %
+                </span>
+              </div>
+            </div>
+            <button
+              id="save-smm-markup-btn"
+              type="submit"
+              disabled={savingSmmPricing || loadingSmmPricing}
+              className="btn-primary shrink-0"
+            >
+              <Save size={15} />
+              <span>{savingSmmPricing ? 'Saving…' : 'Save Markup'}</span>
+            </button>
+          </form>
+
+          {/* Custom Rate per 1K Override */}
+          <div className="mt-5 border-t border-line pt-4">
+            <p className="mb-2.5 text-xs font-medium text-ink-muted">
+              Custom Rate Override per 1K
+            </p>
+            <form onSubmit={handleSaveCustomRate} className="grid gap-2.5 sm:grid-cols-[1fr_1fr_auto]">
               <input
-                id="custom-vouch-input"
+                id="smm-custom-service-id"
                 type="number"
-                min="0"
+                min="1"
                 step="1"
-                value={customVouch}
-                onChange={(e) => setCustomVouch(e.target.value)}
-                placeholder="Custom vouch count"
-                className="field-input tabular-nums-mono"
+                value={customRateServiceId}
+                onChange={(e) => setCustomRateServiceId(e.target.value)}
+                placeholder="Service ID"
+                className="field-input tabular-nums-mono py-2 text-sm"
                 required
               />
-              <button type="submit" disabled={updatingVouch} className="btn-secondary shrink-0">
-                Set Count
+              <input
+                id="smm-custom-rate-value"
+                type="number"
+                min="0.0001"
+                step="any"
+                value={customRateValue}
+                onChange={(e) => setCustomRateValue(e.target.value)}
+                placeholder="Custom rate / 1K"
+                className="field-input tabular-nums-mono py-2 text-sm"
+                required
+              />
+              <button
+                id="save-smm-custom-rate-btn"
+                type="submit"
+                disabled={savingSmmPricing || loadingSmmPricing}
+                className="btn-secondary shrink-0 py-2"
+              >
+                <Plus size={15} />
+                <span>Set Rate</span>
               </button>
             </form>
+
+            {Object.keys(smmCustomRates).length > 0 ? (
+              <div className="mt-3 max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                {Object.entries(smmCustomRates)
+                  .sort(([a], [b]) => Number(a) - Number(b))
+                  .map(([serviceId, rate]) => (
+                    <div
+                      key={serviceId}
+                      className="surface-subtle flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="tabular-nums-mono font-semibold text-accent">
+                          #{serviceId}
+                        </span>
+                        <span className="tabular-nums-mono text-ink">
+                          {rate} <span className="text-ink-muted">/ 1K</span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomRateServiceId(serviceId);
+                            setCustomRateValue(String(rate));
+                          }}
+                          title={`Edit custom rate for #${serviceId}`}
+                          aria-label={`Edit custom rate for #${serviceId}`}
+                          className="rounded-md p-1.5 text-ink-muted transition-colors hover:bg-elevated hover:text-ink"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomRate(serviceId)}
+                          disabled={savingSmmPricing}
+                          title={`Remove custom rate for #${serviceId}`}
+                          aria-label={`Remove custom rate for #${serviceId}`}
+                          className="rounded-md p-1.5 text-danger-light transition-colors hover:bg-danger/15 disabled:opacity-50"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-ink-muted">
+                {loadingSmmPricing
+                  ? 'Loading pricing settings…'
+                  : 'No custom overrides yet. All services use the global markup %.'}
+              </p>
+            )}
           </div>
         </section>
       </div>

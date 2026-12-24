@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   Check,
@@ -19,9 +19,9 @@ const EXCHANGE_PREFIX_REGEX = /^(i2c|c2i|c2c)(?:\s*[:=]\s*|\s+)(.+)$/i;
 const EXCHANGE_MODE_ONLY_REGEX = /^(i2c|c2i|c2c)$/i;
 
 const TABS = [
-  { id: 'I2C', label: 'I2C (INR → Crypto)' },
-  { id: 'C2I', label: 'C2I (Crypto → INR)' },
-  { id: 'C2C', label: 'C2C (Crypto → Crypto)' },
+  { id: 'I2C', label: 'I2C' },
+  { id: 'C2I', label: 'C2I' },
+  { id: 'C2C', label: 'C2C' },
 ];
 
 const DEFAULT_RATES = {
@@ -31,15 +31,9 @@ const DEFAULT_RATES = {
   baseMarketRate: 94,
 };
 
-function fmt(value, decimals = 2) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return '';
-  return Number(num.toFixed(decimals)).toString();
-}
-
 function fmtDisplay(value, decimals = 2) {
   const num = Number(value);
-  if (!Number.isFinite(num)) return '0';
+  if (!Number.isFinite(num)) return '0.00';
   return num.toLocaleString('en-IN', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
@@ -168,65 +162,18 @@ export default function Exchange() {
   const [tradeFilter, setTradeFilter] = useState('ALL');
 
   const [tab, setTab] = useState('I2C');
+  const [quickPaste, setQuickPaste] = useState('');
   const [i2cCoin, setI2cCoin] = useState('LTC');
   const [c2iCoin, setC2iCoin] = useState('LTC');
   const [c2cFrom, setC2cFrom] = useState('LTC');
   const [c2cTo, setC2cTo] = useState('USDT');
 
-  // Two-way input states per tab
-  const [i2cInr, setI2cInr] = useState('10500');
-  const [i2cUsd, setI2cUsd] = useState(() => {
-    const r = cache.getRates(true) || DEFAULT_RATES;
-    return r.i2cRate > 0 ? fmt(10500 / r.i2cRate, 2) : '100';
-  });
-
-  const [c2iUsd, setC2iUsd] = useState('100');
-  const [c2iInr, setC2iInr] = useState(() => {
-    const r = cache.getRates(true) || DEFAULT_RATES;
-    return fmt(100 * r.c2iRate, 2);
-  });
-
-  const [c2cInUsd, setC2cInUsd] = useState('100');
-  const [c2cOutUsd, setC2cOutUsd] = useState(() => {
-    const r = cache.getRates(true) || DEFAULT_RATES;
-    return fmt(100 * (1 - r.c2cFeePercent / 100), 2);
-  });
-
-  const i2cInrRef = useRef(i2cInr);
-  const c2iUsdRef = useRef(c2iUsd);
-  const c2cInUsdRef = useRef(c2cInUsd);
-
-  useEffect(() => {
-    i2cInrRef.current = i2cInr;
-  }, [i2cInr]);
-  useEffect(() => {
-    c2iUsdRef.current = c2iUsd;
-  }, [c2iUsd]);
-  useEffect(() => {
-    c2cInUsdRef.current = c2cInUsd;
-  }, [c2cInUsd]);
+  // Base input amounts per mode (outputs are derived cleanly from live rates)
+  const [i2cInr, setI2cInr] = useState(10500);
+  const [c2iUsd, setC2iUsd] = useState(100);
+  const [c2cInUsd, setC2cInUsd] = useState(100);
 
   const [copiedKey, setCopiedKey] = useState('');
-  const [quickPaste, setQuickPaste] = useState('');
-
-  const applyRates = useCallback((rateData) => {
-    setRates(rateData);
-    const i2cVal = parseFloat(i2cInrRef.current);
-    if (Number.isFinite(i2cVal) && rateData.i2cRate > 0) {
-      setI2cUsd(fmt(i2cVal / rateData.i2cRate, 2));
-    }
-
-    const c2iVal = parseFloat(c2iUsdRef.current);
-    if (Number.isFinite(c2iVal)) {
-      setC2iInr(fmt(c2iVal * rateData.c2iRate, 2));
-    }
-
-    const c2cVal = parseFloat(c2cInUsdRef.current);
-    const factor = 1 - rateData.c2cFeePercent / 100;
-    if (Number.isFinite(c2cVal) && factor > 0) {
-      setC2cOutUsd(fmt(c2cVal * factor, 2));
-    }
-  }, []);
 
   const loadData = useCallback(
     async (activeFilter = tradeFilter, force = false) => {
@@ -234,7 +181,7 @@ export default function Exchange() {
       const cachedTrades = !force ? cache.getTrades(activeFilter) : null;
 
       if (cachedRates && cachedTrades) {
-        applyRates(cachedRates);
+        setRates(cachedRates);
         setTrades(cachedTrades);
         setLoading(false);
         return;
@@ -251,7 +198,7 @@ export default function Exchange() {
         ]);
         if (!cachedRates) cache.setRates(rateData);
         if (!cachedTrades) cache.setTrades(activeFilter, tradeData);
-        applyRates(rateData);
+        setRates(rateData);
         setTrades(tradeData);
       } catch (err) {
         setError(err.message);
@@ -259,75 +206,12 @@ export default function Exchange() {
         setLoading(false);
       }
     },
-    [tradeFilter, cache, applyRates]
+    [tradeFilter, cache]
   );
 
   useEffect(() => {
     loadData(tradeFilter, false);
   }, [loadData, tradeFilter]);
-
-  // Two-way conversion handlers
-  function handleI2cInrChange(value) {
-    setI2cInr(value);
-    const num = parseFloat(value);
-    if (!Number.isFinite(num) || value === '') {
-      setI2cUsd('');
-      return;
-    }
-    setI2cUsd(fmt(num / rates.i2cRate, 2));
-  }
-
-  function handleI2cUsdChange(value) {
-    setI2cUsd(value);
-    const num = parseFloat(value);
-    if (!Number.isFinite(num) || value === '') {
-      setI2cInr('');
-      return;
-    }
-    setI2cInr(fmt(num * rates.i2cRate, 2));
-  }
-
-  function handleC2iUsdChange(value) {
-    setC2iUsd(value);
-    const num = parseFloat(value);
-    if (!Number.isFinite(num) || value === '') {
-      setC2iInr('');
-      return;
-    }
-    setC2iInr(fmt(num * rates.c2iRate, 2));
-  }
-
-  function handleC2iInrChange(value) {
-    setC2iInr(value);
-    const num = parseFloat(value);
-    if (!Number.isFinite(num) || value === '') {
-      setC2iUsd('');
-      return;
-    }
-    setC2iUsd(fmt(num / rates.c2iRate, 2));
-  }
-
-  function handleC2cInChange(value) {
-    setC2cInUsd(value);
-    const num = parseFloat(value);
-    const factor = 1 - rates.c2cFeePercent / 100;
-    if (!Number.isFinite(num) || value === '' || factor <= 0) {
-      setC2cOutUsd('');
-      return;
-    }
-    setC2cOutUsd(fmt(num * factor, 2));
-  }
-
-  function handleC2cOutChange(value) {
-    setC2cOutUsd(value);
-    const num = parseFloat(value);
-    const factor = 1 - rates.c2cFeePercent / 100;
-    if (!Number.isFinite(num) || value === '' || factor <= 0) {
-      setC2cInUsd('');
-      return;
-    }
-    setC2cInUsd(fmt(num / factor, 2));
-  }
 
   const quickPreview = useMemo(
     () => parseExchangeQuickPaste(quickPaste, tab),
@@ -341,17 +225,16 @@ export default function Exchange() {
       return;
     }
 
-    const valStr = String(parsed.total);
     if (parsed.hasPrefix) {
       setTab(parsed.mode);
     }
 
     if (parsed.mode === 'I2C') {
-      handleI2cInrChange(valStr);
+      setI2cInr(parsed.total);
     } else if (parsed.mode === 'C2I') {
-      handleC2iUsdChange(valStr);
+      setC2iUsd(parsed.total);
     } else {
-      handleC2cInChange(valStr);
+      setC2cInUsd(parsed.total);
     }
   }
 
@@ -374,45 +257,65 @@ export default function Exchange() {
     setC2cTo(nextCoin);
   }
 
-  const c2cFeeAmount = useMemo(() => {
-    const inVal = parseFloat(c2cInUsd) || 0;
-    const outVal = parseFloat(c2cOutUsd) || 0;
-    return Math.max(0, inVal - outVal);
-  }, [c2cInUsd, c2cOutUsd]);
+  const calc = useMemo(() => {
+    const i2cUsd = rates.i2cRate > 0 ? i2cInr / rates.i2cRate : 0;
+    const c2iInr = c2iUsd * rates.c2iRate;
+    const c2cFactor = Math.max(0, 1 - rates.c2cFeePercent / 100);
+    const c2cOutUsd = c2cInUsd * c2cFactor;
+    const c2cFeeUsd = Math.max(0, c2cInUsd - c2cOutUsd);
+    const c2cApproxInr = c2cOutUsd * rates.baseMarketRate;
+    return { i2cUsd, c2iInr, c2cOutUsd, c2cFeeUsd, c2cApproxInr };
+  }, [i2cInr, c2iUsd, c2cInUsd, rates]);
 
-  const summary = useMemo(() => {
+  const activeRateBadge = useMemo(() => {
     if (tab === 'I2C') {
-      const inVal = parseFloat(i2cInr) || 0;
-      const outVal = parseFloat(i2cUsd) || 0;
       return {
-        type: 'I2C',
-        sent: `₹${fmtDisplay(inVal)} INR`,
-        received: `$${fmtDisplay(outVal)} ${i2cCoin}`,
-        rateLabel: `₹${rates.i2cRate} / $1`,
-        vouch: `+REP <@${DISCORD_USER_ID}> Legit I2C exchange | ₹${fmtDisplay(inVal)} INR -> $${fmtDisplay(outVal)} ${i2cCoin} | Fast & smooth!`,
+        label: `₹${rates.i2cRate} / $1`,
+        className: 'border-success/30 bg-success/10 text-success-light',
       };
     }
     if (tab === 'C2I') {
-      const inVal = parseFloat(c2iUsd) || 0;
-      const outVal = parseFloat(c2iInr) || 0;
       return {
-        type: 'C2I',
-        sent: `$${fmtDisplay(inVal)} ${c2iCoin}`,
-        received: `₹${fmtDisplay(outVal)} INR`,
-        rateLabel: `₹${rates.c2iRate} / $1`,
-        vouch: `+REP <@${DISCORD_USER_ID}> Legit C2I exchange | $${fmtDisplay(inVal)} ${c2iCoin} -> ₹${fmtDisplay(outVal)} INR | Fast & smooth!`,
+        label: `₹${rates.c2iRate} / $1`,
+        className: 'border-accent/35 bg-accent/10 text-accent-hover',
       };
     }
-    const inVal = parseFloat(c2cInUsd) || 0;
-    const outVal = parseFloat(c2cOutUsd) || 0;
+    return {
+      label: `${rates.c2cFeePercent}% fee · Base ₹${rates.baseMarketRate}`,
+      className: 'border-line bg-elevated text-ink',
+    };
+  }, [tab, rates]);
+
+  const summary = useMemo(() => {
+    if (tab === 'I2C') {
+      return {
+        type: 'I2C',
+        sent: `₹${fmtDisplay(i2cInr)} INR`,
+        received: `$${fmtDisplay(calc.i2cUsd)} ${i2cCoin}`,
+        asset: i2cCoin,
+        rateLabel: `₹${rates.i2cRate} / $1`,
+        vouch: `+REP <@${DISCORD_USER_ID}> Legit I2C exchange | ₹${fmtDisplay(i2cInr)} INR -> $${fmtDisplay(calc.i2cUsd)} ${i2cCoin} | Fast & smooth!`,
+      };
+    }
+    if (tab === 'C2I') {
+      return {
+        type: 'C2I',
+        sent: `$${fmtDisplay(c2iUsd)} ${c2iCoin}`,
+        received: `₹${fmtDisplay(calc.c2iInr)} INR`,
+        asset: c2iCoin,
+        rateLabel: `₹${rates.c2iRate} / $1`,
+        vouch: `+REP <@${DISCORD_USER_ID}> Legit C2I exchange | $${fmtDisplay(c2iUsd)} ${c2iCoin} -> ₹${fmtDisplay(calc.c2iInr)} INR | Fast & smooth!`,
+      };
+    }
     return {
       type: 'C2C',
-      sent: `$${fmtDisplay(inVal)} ${c2cFrom}`,
-      received: `$${fmtDisplay(outVal)} ${c2cTo}`,
+      sent: `$${fmtDisplay(c2cInUsd)} ${c2cFrom}`,
+      received: `$${fmtDisplay(calc.c2cOutUsd)} ${c2cTo}`,
+      asset: `${c2cFrom} → ${c2cTo}`,
       rateLabel: `${rates.c2cFeePercent}% fee (Base ₹${rates.baseMarketRate})`,
-      vouch: `+REP <@${DISCORD_USER_ID}> Legit C2C swap | $${fmtDisplay(inVal)} ${c2cFrom} -> $${fmtDisplay(outVal)} ${c2cTo} | Fast & smooth!`,
+      vouch: `+REP <@${DISCORD_USER_ID}> Legit C2C swap | $${fmtDisplay(c2cInUsd)} ${c2cFrom} -> $${fmtDisplay(calc.c2cOutUsd)} ${c2cTo} | Fast & smooth!`,
     };
-  }, [tab, i2cInr, i2cUsd, i2cCoin, c2iUsd, c2iInr, c2iCoin, c2cInUsd, c2cOutUsd, c2cFrom, c2cTo, rates]);
+  }, [tab, i2cInr, i2cCoin, c2iUsd, c2iCoin, c2cInUsd, c2cFrom, c2cTo, calc, rates]);
 
   const tradeSlip = useMemo(
     () =>
@@ -439,14 +342,14 @@ export default function Exchange() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
             Exchange Calculator
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Two-way live quotes with instant trade slips and Discord vouch formatting.
+            Paste a trade line for instant conversion, trade slip, and Discord vouch.
           </p>
         </div>
         <button
@@ -466,21 +369,21 @@ export default function Exchange() {
         </div>
       )}
 
-      {/* Calculator + Slip Preview */}
-      <div className="grid gap-6 lg:grid-cols-5">
-        <section className="surface-panel p-5 sm:p-6 lg:col-span-3">
-          {/* Quick Paste */}
-          <div className="mb-4">
+      {/* Quick Paste Calculator + Slip/Vouch */}
+      <div className="grid gap-5 lg:grid-cols-5">
+        <section className="surface-panel space-y-5 p-5 sm:p-6 lg:col-span-3">
+          {/* 1. Quick Paste Box */}
+          <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <label
                 htmlFor="exchange-quick-paste"
-                className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted"
+                className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted"
               >
                 <Zap size={13} className="text-ink" />
                 <span>Quick Paste</span>
               </label>
               <span className="text-[11px] text-ink-muted">
-                e.g. i2c 1000+2500
+                i2c 5000 · c2i 20+30 · c2c 50+50
               </span>
             </div>
 
@@ -493,7 +396,7 @@ export default function Exchange() {
                 placeholder="i2c 5000, c2i 20+30, c2c 50+50, or 500+1200-200"
                 autoComplete="off"
                 spellCheck={false}
-                className="field-input h-[42px] pr-9 text-sm"
+                className="field-input h-[48px] pr-10 text-base"
               />
               {quickPaste && (
                 <button
@@ -502,7 +405,7 @@ export default function Exchange() {
                   aria-label="Clear quick paste"
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:bg-elevated hover:text-ink"
                 >
-                  <X size={14} />
+                  <X size={15} />
                 </button>
               )}
             </div>
@@ -531,224 +434,91 @@ export default function Exchange() {
             )}
           </div>
 
-          {/* Mode Tabs */}
-          <div className="grid grid-cols-3 gap-1 rounded-lg border border-line bg-canvas p-1">
-            {TABS.map(({ id, label }) => {
-              const active = tab === id;
-              return (
-                <button
-                  key={id}
-                  id={`tab-${id.toLowerCase()}`}
-                  type="button"
-                  onClick={() => setTab(id)}
-                  className={`whitespace-nowrap rounded-md px-2 py-2.5 text-xs font-semibold transition-colors sm:text-sm ${
-                    active
-                      ? 'bg-accent text-canvas'
-                      : 'text-ink-muted hover:bg-elevated hover:text-ink'
-                  }`}
-                >
-                  <span className="sm:hidden lg:inline">{id}</span>
-                  <span className="hidden sm:inline lg:hidden">{label}</span>
-                </button>
-              );
-            })}
+          {/* 2. Mode Toggle + Active Rate Badge */}
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-line bg-canvas p-1 sm:w-[260px]">
+              {TABS.map(({ id, label }) => {
+                const active = tab === id;
+                return (
+                  <button
+                    key={id}
+                    id={`tab-${id.toLowerCase()}`}
+                    type="button"
+                    onClick={() => setTab(id)}
+                    className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'bg-accent text-canvas'
+                        : 'text-ink-muted hover:bg-elevated hover:text-ink'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span
+              className={`tabular-nums-mono inline-flex self-start rounded-md border px-2.5 py-1.5 text-xs font-medium sm:self-auto ${activeRateBadge.className}`}
+            >
+              {activeRateBadge.label}
+            </span>
           </div>
 
-          {/* I2C Tab */}
-          {tab === 'I2C' && (
-            <div className="mt-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-                <span>Active I2C Rate</span>
-                <span className="tabular-nums-mono rounded-md border border-success/30 bg-success/10 px-2.5 py-1 font-medium text-success-light">
-                  ₹{rates.i2cRate} / $1
-                </span>
-              </div>
-
-              <div className="space-y-4">
-                <div>
-                  <label htmlFor="i2c-inr" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                    You Send (INR)
-                  </label>
-                  <div className="relative">
-                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
-                      ₹
-                    </span>
-                    <input
-                      id="i2c-inr"
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={i2cInr}
-                      onChange={(e) => handleI2cInrChange(e.target.value)}
-                      className="field-input tabular-nums-mono pl-8 text-base"
-                      placeholder="10500"
-                    />
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {[1000, 2500, 5000, 10000, 25000].map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => handleI2cInrChange(String(preset))}
-                        className="rounded-md border border-line bg-canvas px-2.5 py-1 text-xs text-ink-muted transition-colors hover:border-accent/60 hover:bg-elevated hover:text-ink"
-                      >
-                        ₹{preset.toLocaleString('en-IN')}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-[1fr_130px]">
-                  <div>
-                    <label htmlFor="i2c-usd" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                      You Receive (USD Value)
-                    </label>
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
-                        $
-                      </span>
-                      <input
-                        id="i2c-usd"
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={i2cUsd}
-                        onChange={(e) => handleI2cUsdChange(e.target.value)}
-                        className="field-input tabular-nums-mono pl-8 text-base"
-                        placeholder="100"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label htmlFor="i2c-coin" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                      Asset
-                    </label>
-                    <select
-                      id="i2c-coin"
-                      value={i2cCoin}
-                      onChange={(e) => setI2cCoin(e.target.value)}
-                      className="field-input h-[46px]"
-                    >
-                      {COINS.map((coin) => (
-                        <option key={coin} value={coin} className="bg-surface text-ink">
-                          {coin}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
+          {/* 3. Instant Calculated Output (You Send / You Receive / Asset) */}
+          <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-stretch">
+            <div className="surface-subtle flex flex-col justify-center px-4 py-3">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                You Send
+              </span>
+              <p className="tabular-nums-mono mt-1 text-xl font-bold text-ink">
+                {summary.sent}
+              </p>
             </div>
-          )}
 
-          {/* C2I Tab */}
-          {tab === 'C2I' && (
-            <div className="mt-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-                <span>Active C2I Rate</span>
-                <span className="tabular-nums-mono rounded-md border border-accent/35 bg-accent/10 px-2.5 py-1 font-medium text-accent-hover">
-                  ₹{rates.c2iRate} / $1
-                </span>
-              </div>
+            <div className="surface-subtle flex flex-col justify-center px-4 py-3">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                You Receive
+              </span>
+              <p className="tabular-nums-mono mt-1 text-xl font-bold text-success-light">
+                {summary.received}
+              </p>
+            </div>
 
-              <div className="space-y-4">
-                <div className="grid gap-3 sm:grid-cols-[1fr_130px]">
-                  <div>
-                    <label htmlFor="c2i-usd" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                      You Send (USD Value)
-                    </label>
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
-                        $
-                      </span>
-                      <input
-                        id="c2i-usd"
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={c2iUsd}
-                        onChange={(e) => handleC2iUsdChange(e.target.value)}
-                        className="field-input tabular-nums-mono pl-8 text-base"
-                        placeholder="100"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label htmlFor="c2i-coin" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                      Asset
-                    </label>
-                    <select
-                      id="c2i-coin"
-                      value={c2iCoin}
-                      onChange={(e) => setC2iCoin(e.target.value)}
-                      className="field-input h-[46px]"
-                    >
-                      {COINS.map((coin) => (
-                        <option key={coin} value={coin} className="bg-surface text-ink">
-                          {coin}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  {[10, 25, 50, 100, 250, 500].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => handleC2iUsdChange(String(preset))}
-                      className="rounded-md border border-line bg-canvas px-2.5 py-1 text-xs text-ink-muted transition-colors hover:border-accent/60 hover:bg-elevated hover:text-ink"
-                    >
-                      ${preset}
-                    </button>
+            {tab !== 'C2C' ? (
+              <div className="surface-subtle flex flex-col justify-center px-3 py-2.5 sm:min-w-[110px]">
+                <label
+                  htmlFor={tab === 'I2C' ? 'i2c-coin' : 'c2i-coin'}
+                  className="mb-1 text-[11px] font-medium uppercase tracking-wider text-ink-muted"
+                >
+                  Asset
+                </label>
+                <select
+                  id={tab === 'I2C' ? 'i2c-coin' : 'c2i-coin'}
+                  value={tab === 'I2C' ? i2cCoin : c2iCoin}
+                  onChange={(e) =>
+                    tab === 'I2C' ? setI2cCoin(e.target.value) : setC2iCoin(e.target.value)
+                  }
+                  className="field-input h-[36px] py-1 text-sm font-semibold"
+                >
+                  {COINS.map((coin) => (
+                    <option key={coin} value={coin} className="bg-surface text-ink">
+                      {coin}
+                    </option>
                   ))}
-                </div>
-
-                <div>
-                  <label htmlFor="c2i-inr" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                    You Receive (INR)
-                  </label>
-                  <div className="relative">
-                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
-                      ₹
-                    </span>
-                    <input
-                      id="c2i-inr"
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={c2iInr}
-                      onChange={(e) => handleC2iInrChange(e.target.value)}
-                      className="field-input tabular-nums-mono pl-8 text-base"
-                      placeholder="10200"
-                    />
-                  </div>
-                </div>
+                </select>
               </div>
-            </div>
-          )}
-
-          {/* C2C Tab */}
-          {tab === 'C2C' && (
-            <div className="mt-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-                <span>Swap Fee &amp; Base Market Rate</span>
-                <span className="tabular-nums-mono rounded-md border border-line bg-elevated px-2.5 py-1 font-medium text-ink">
-                  {rates.c2cFeePercent}% Fee · Base ₹{rates.baseMarketRate}/$
+            ) : (
+              <div className="surface-subtle flex flex-col justify-center px-3 py-2.5 sm:min-w-[190px]">
+                <span className="mb-1 text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                  Asset Pair
                 </span>
-              </div>
-
-              <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto_1fr]">
-                <div>
-                  <label htmlFor="c2c-from" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                    From Coin
-                  </label>
+                <div className="flex items-center gap-1.5">
                   <select
                     id="c2c-from"
                     value={c2cFrom}
                     onChange={(e) => handleC2cFromChange(e.target.value)}
-                    className="field-input h-[46px]"
+                    aria-label="From coin"
+                    className="field-input h-[36px] py-1 text-xs font-semibold"
                   >
                     {COINS.map((coin) => (
                       <option key={coin} value={coin} className="bg-surface text-ink">
@@ -756,28 +526,22 @@ export default function Exchange() {
                       </option>
                     ))}
                   </select>
-                </div>
-
-                <button
-                  id="c2c-swap-btn"
-                  type="button"
-                  onClick={handleC2cSwap}
-                  title="Swap coins"
-                  aria-label="Swap source and destination coins"
-                  className="flex h-[46px] w-full items-center justify-center rounded-lg border border-line bg-canvas px-3 text-accent transition-colors hover:border-accent/60 hover:bg-elevated sm:w-[46px]"
-                >
-                  <ArrowLeftRight size={18} />
-                </button>
-
-                <div>
-                  <label htmlFor="c2c-to" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                    To Coin
-                  </label>
+                  <button
+                    id="c2c-swap-btn"
+                    type="button"
+                    onClick={handleC2cSwap}
+                    title="Swap coins"
+                    aria-label="Swap source and destination coins"
+                    className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-ink transition-colors hover:border-accent/60 hover:bg-elevated"
+                  >
+                    <ArrowLeftRight size={14} />
+                  </button>
                   <select
                     id="c2c-to"
                     value={c2cTo}
                     onChange={(e) => handleC2cToChange(e.target.value)}
-                    className="field-input h-[46px]"
+                    aria-label="To coin"
+                    className="field-input h-[36px] py-1 text-xs font-semibold"
                   >
                     {COINS.map((coin) => (
                       <option key={coin} value={coin} className="bg-surface text-ink">
@@ -787,68 +551,28 @@ export default function Exchange() {
                   </select>
                 </div>
               </div>
+            )}
+          </div>
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="c2c-in" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                    You Send ({c2cFrom} in USD)
-                  </label>
-                  <div className="relative">
-                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
-                      $
-                    </span>
-                    <input
-                      id="c2c-in"
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={c2cInUsd}
-                      onChange={(e) => handleC2cInChange(e.target.value)}
-                      className="field-input tabular-nums-mono pl-8 text-base"
-                      placeholder="100"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="c2c-out" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                    You Receive ({c2cTo} in USD)
-                  </label>
-                  <div className="relative">
-                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
-                      $
-                    </span>
-                    <input
-                      id="c2c-out"
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={c2cOutUsd}
-                      onChange={(e) => handleC2cOutChange(e.target.value)}
-                      className="field-input tabular-nums-mono pl-8 text-base"
-                      placeholder="94"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="surface-subtle flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-ink-muted">
-                <span>
-                  Fee ({rates.c2cFeePercent}%):{' '}
-                  <strong className="tabular-nums-mono text-ink">${fmtDisplay(c2cFeeAmount)}</strong>
-                </span>
-                <span>
-                  Approx. INR value:{' '}
-                  <strong className="tabular-nums-mono text-accent">
-                    ₹{fmtDisplay((parseFloat(c2cOutUsd) || 0) * rates.baseMarketRate)}
-                  </strong>
-                </span>
-              </div>
+          {tab === 'C2C' && (
+            <div className="surface-subtle flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-ink-muted">
+              <span>
+                Fee ({rates.c2cFeePercent}%):{' '}
+                <strong className="tabular-nums-mono text-ink">
+                  ${fmtDisplay(calc.c2cFeeUsd)}
+                </strong>
+              </span>
+              <span>
+                Approx. INR value:{' '}
+                <strong className="tabular-nums-mono text-ink">
+                  ₹{fmtDisplay(calc.c2cApproxInr)}
+                </strong>
+              </span>
             </div>
           )}
 
-          {/* Action Buttons */}
-          <div className="mt-6 flex flex-wrap gap-3 border-t border-line pt-5">
+          {/* Copy Actions */}
+          <div className="flex flex-wrap gap-3 border-t border-line pt-4">
             <button
               id="copy-slip-btn"
               type="button"
@@ -878,14 +602,18 @@ export default function Exchange() {
         {/* Live Slip & Discord Vouch Preview */}
         <section className="flex flex-col gap-4 lg:col-span-2">
           <div className="surface-panel flex-1 p-5">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent">
-              <ReceiptText size={15} />
-              <span>Trade Slip Preview</span>
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+              <ReceiptText size={15} className="text-ink" />
+              <span>Trade Slip</span>
             </div>
             <div className="mt-4 space-y-2.5 text-sm">
               <div className="flex justify-between gap-2 border-b border-line pb-2">
                 <span className="text-ink-muted">Type</span>
-                <span className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${typeBadgeClass(summary.type)}`}>
+                <span
+                  className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${typeBadgeClass(
+                    summary.type
+                  )}`}
+                >
                   {summary.type}
                 </span>
               </div>
@@ -895,7 +623,9 @@ export default function Exchange() {
               </div>
               <div className="flex justify-between gap-2 border-b border-line pb-2">
                 <span className="text-ink-muted">Receive</span>
-                <span className="tabular-nums-mono font-semibold text-accent-hover">{summary.received}</span>
+                <span className="tabular-nums-mono font-semibold text-success-light">
+                  {summary.received}
+                </span>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-ink-muted">Rate / Fee</span>
@@ -907,8 +637,8 @@ export default function Exchange() {
           <div className="surface-panel p-5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                <MessageSquareQuote size={15} className="text-accent" />
-                <span>Discord Vouch Format</span>
+                <MessageSquareQuote size={15} className="text-ink" />
+                <span>Discord Vouch</span>
               </div>
               <button
                 type="button"
