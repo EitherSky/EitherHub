@@ -314,7 +314,7 @@ export default function Udhaar() {
   }, [adminKey]);
 
   const [entries, setEntries] = useState([]);
-  const [totals, setTotals] = useState({ totalLena: 0, totalDena: 0, netBalance: 0 });
+  const [totals, setTotals] = useState({ totalLena: 0, totalDena: 0 });
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -339,7 +339,6 @@ export default function Udhaar() {
     setTotals({
       totalLena: Number.isFinite(Number(data?.totalLena)) ? Number(data.totalLena) : 0,
       totalDena: Number.isFinite(Number(data?.totalDena)) ? Number(data.totalDena) : 0,
-      netBalance: Number.isFinite(Number(data?.netBalance)) ? Number(data.netBalance) : 0,
     });
   }
 
@@ -354,7 +353,7 @@ export default function Udhaar() {
     setIsAuthenticated(false);
     setKeyInput('');
     setEntries([]);
-    setTotals({ totalLena: 0, totalDena: 0, netBalance: 0 });
+    setTotals({ totalLena: 0, totalDena: 0 });
     setPasteInput('');
     setNotice('');
     if (message) setError(message);
@@ -633,8 +632,8 @@ export default function Udhaar() {
         </div>
       )}
 
-      {/* Top 3-Card Summary Row */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Udhaar summary">
+      {/* Top 2-Card Summary Row */}
+      <section className="grid grid-cols-2 gap-3" aria-label="Udhaar summary">
         <div className="surface-panel p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium uppercase tracking-wider text-ink-muted">
@@ -660,26 +659,6 @@ export default function Udhaar() {
           </div>
           <p className="tabular-nums-mono mt-2 text-2xl font-bold text-danger-light">
             {loading && entries.length === 0 ? '…' : formatInr(totals.totalDena)}
-          </p>
-        </div>
-
-        <div className="surface-panel p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium uppercase tracking-wider text-ink-muted">
-              Net Balance
-            </span>
-            <span className="text-[11px] text-ink-muted">Lena − Dena</span>
-          </div>
-          <p
-            className={`tabular-nums-mono mt-2 text-2xl font-bold ${
-              totals.netBalance > 0
-                ? 'text-success-light'
-                : totals.netBalance < 0
-                ? 'text-danger-light'
-                : 'text-ink'
-            }`}
-          >
-            {loading && entries.length === 0 ? '…' : formatInr(totals.netBalance)}
           </p>
         </div>
       </section>
