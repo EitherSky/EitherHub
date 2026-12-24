@@ -1,208 +1,343 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
   CheckCircle2,
   KeyRound,
   LogOut,
-  Pencil,
+  Minus,
   Plus,
   RefreshCw,
-  RotateCcw,
   Save,
   Search,
   ShieldCheck,
   Trash2,
-  X,
 } from 'lucide-react';
 import { api } from '../api.js';
 
 const SESSION_KEY = 'eitherhub_admin_key';
+const ALLOWED_CHARS_REGEX = /^[0-9+\-.\s]+$/;
+const SPACE_BETWEEN_DIGITS_REGEX = /\d\s+\d/;
+const TOKEN_REGEX = /([+-]?)(\d+(?:\.\d+)?|\.\d+)/y;
 
-function todayDateInput() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+function roundCurrency(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0;
+  const rounded = Number(num.toFixed(2));
+  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
-function toDateInputValue(value) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+// Client-side safe mirror parser for instant live preview (server always recomputes authoritatively)
+function evaluateExpression(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) {
+    return { valid: true, total: 0, partial: false, error: '' };
+  }
+  if (!ALLOWED_CHARS_REGEX.test(trimmed)) {
+    return {
+      valid: false,
+      total: null,
+      partial: false,
+      error: 'Only digits, decimals, +, -, and spaces are allowed.',
+    };
+  }
+  if (SPACE_BETWEEN_DIGITS_REGEX.test(trimmed)) {
+    return {
+      valid: false,
+      total: null,
+      partial: false,
+      error: 'Separate numbers with + or -.',
+    };
+  }
+
+  // Allow trailing + or - cleanly during typing for live preview
+  const compact = trimmed.replace(/\s+/g, '');
+  const hasTrailingOp = /[+-]$/.test(compact);
+  const exprToEval = hasTrailingOp ? compact.slice(0, -1) : compact;
+
+  if (!exprToEval) {
+    return { valid: false, total: 0, partial: true, error: 'Enter a number after the operator.' };
+  }
+
+  let total = 0;
+  let index = 0;
+  let count = 0;
+
+  while (index < exprToEval.length) {
+    TOKEN_REGEX.lastIndex = index;
+    const match = TOKEN_REGEX.exec(exprToEval);
+    if (!match) {
+      return {
+        valid: false,
+        total: null,
+        partial: false,
+        error: 'Invalid expression format.',
+      };
+    }
+    const sign = match[1];
+    const numStr = match[2];
+    if (count > 0 && sign === '') {
+      return {
+        valid: false,
+        total: null,
+        partial: false,
+        error: 'Separate numbers with + or -.',
+      };
+    }
+    const value = Number(numStr);
+    if (!Number.isFinite(value)) {
+      return { valid: false, total: null, partial: false, error: 'Invalid number.' };
+    }
+    total += sign === '-' ? -value : value;
+    index = TOKEN_REGEX.lastIndex;
+    count += 1;
+  }
+
+  if (count === 0) {
+    return { valid: false, total: null, partial: false, error: 'Enter a valid number.' };
+  }
+
+  return {
+    valid: !hasTrailingOp,
+    total: roundCurrency(total),
+    partial: hasTrailingOp,
+    error: hasTrailingOp ? 'Remove trailing operator before saving.' : '',
+  };
 }
 
 function formatInr(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return '0';
-  return num.toLocaleString('en-IN', {
-    minimumFractionDigits: Number.isInteger(num) ? 0 : 2,
+  const abs = Math.abs(num);
+  const formatted = abs.toLocaleString('en-IN', {
+    minimumFractionDigits: Number.isInteger(abs) ? 0 : 2,
     maximumFractionDigits: 2,
   });
+  return num < 0 ? `-₹${formatted}` : `₹${formatted}`;
 }
 
-function formatShortDate(value) {
+function formatUpdatedDate(value) {
   if (!value) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString('en-IN', {
+  return date.toLocaleString('en-IN', {
     day: '2-digit',
     month: 'short',
-    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
   });
 }
 
-function isOverdue(entry) {
-  if (entry.status === 'paid' || !entry.dueDate) return false;
-  const due = new Date(entry.dueDate);
-  if (Number.isNaN(due.getTime())) return false;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  due.setHours(0, 0, 0, 0);
-  return due < today;
+function sortByUpdatedDesc(list) {
+  return [...list].sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
 }
 
-function sortEntriesClient(list) {
-  return [...list].sort((a, b) => {
-    if (a.status !== b.status) {
-      return a.status === 'pending' ? -1 : 1;
-    }
-    const dateDiff = new Date(b.dateGiven || 0) - new Date(a.dateGiven || 0);
-    if (dateDiff !== 0) return dateDiff;
-    return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-  });
-}
-
-const UdhaarRow = memo(function UdhaarRow({
+const UdhaarLedgerCard = memo(function UdhaarLedgerCard({
   entry,
   busy,
-  confirmDelete,
-  onToggleStatus,
-  onStartEdit,
-  onRequestDelete,
-  onCancelDelete,
-  onConfirmDelete,
+  onSaveEntry,
+  onAppendAmount,
+  onDeleteEntry,
 }) {
-  const isPaid = entry.status === 'paid';
-  const overdue = isOverdue(entry);
+  const [nameDraft, setNameDraft] = useState(entry.name || '');
+  const [exprDraft, setExprDraft] = useState(entry.expression || '');
+  const [appendAmt, setAppendAmt] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Sync local drafts when server entry changes
+  useEffect(() => {
+    setNameDraft(entry.name || '');
+    setExprDraft(entry.expression || '');
+  }, [entry._id, entry.name, entry.expression, entry.updatedAt]);
+
+  const preview = useMemo(() => evaluateExpression(exprDraft), [exprDraft]);
+  const isDirty =
+    nameDraft.trim() !== (entry.name || '') ||
+    exprDraft.replace(/\s+/g, '') !== (entry.expression || '');
+
+  const displayTotal = isDirty && preview.total !== null ? preview.total : entry.total;
+
+  function handleSaveSubmit(e) {
+    e.preventDefault();
+    if (!preview.valid) return;
+    const trimmedName = nameDraft.trim();
+    if (!trimmedName) return;
+    onSaveEntry(entry._id, {
+      name: trimmedName,
+      expression: exprDraft.trim(),
+    });
+  }
+
+  function handleQuickAppend(sign) {
+    const raw = appendAmt.trim();
+    const num = Number(raw);
+    if (!raw || !Number.isFinite(num) || num <= 0) return;
+    onAppendAmount(entry._id, `${sign}${raw}`).then((ok) => {
+      if (ok) setAppendAmt('');
+    });
+  }
 
   return (
-    <div className="surface-subtle flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={`truncate text-sm font-semibold ${isPaid ? 'text-ink-muted line-through' : 'text-ink'}`}>
-            {entry.name}
-          </span>
-          <span
-            className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-              isPaid
-                ? 'border-success/30 bg-success/10 text-success-light'
-                : overdue
-                ? 'border-danger/35 bg-danger/10 text-danger-light'
-                : 'border-line bg-surface text-ink-muted'
+    <article className="surface-panel p-4 sm:p-5">
+      <form onSubmit={handleSaveSubmit} className="space-y-3">
+        {/* Card Header: Name + Updated + Total Box */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 flex-1 space-y-1">
+            <input
+              type="text"
+              maxLength={120}
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              aria-label={`Name for ${entry.name}`}
+              className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-base font-semibold text-ink transition-colors hover:border-line focus:border-accent focus:bg-input focus:outline-none"
+              required
+            />
+            <div className="flex flex-wrap items-center gap-2 px-1.5 text-[11px] text-ink-muted">
+              {entry.updatedAt && <span>Updated {formatUpdatedDate(entry.updatedAt)}</span>}
+              {isDirty && (
+                <span className="rounded border border-line bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-ink">
+                  Unsaved
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div
+            className={`surface-subtle shrink-0 px-3.5 py-2 text-left sm:min-w-[130px] sm:text-right ${
+              displayTotal < 0 ? 'border-success/30' : ''
             }`}
           >
-            {isPaid ? 'Paid' : overdue ? 'Overdue' : 'Pending'}
-          </span>
-        </div>
-
-        {entry.note && (
-          <p className="break-words text-xs text-ink-muted">{entry.note}</p>
-        )}
-
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink-muted">
-          <span>Given: {formatShortDate(entry.dateGiven) || '—'}</span>
-          {entry.dueDate && (
-            <span className={overdue ? 'text-danger-light' : ''}>
-              Due: {formatShortDate(entry.dueDate)}
+            <span className="block text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+              {isDirty ? 'Preview Total' : 'Total'}
             </span>
-          )}
-          {isPaid && entry.paidAt && (
-            <span className="text-success-light">
-              Paid: {formatShortDate(entry.paidAt)}
+            <span
+              className={`tabular-nums-mono block text-xl font-bold ${
+                displayTotal < 0 ? 'text-success-light' : 'text-ink'
+              }`}
+            >
+              {formatInr(displayTotal)}
             </span>
+          </div>
+        </div>
+
+        {/* Full +/- Expression Input */}
+        <div>
+          <label
+            htmlFor={`udhaar-expr-${entry._id}`}
+            className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-ink-muted"
+          >
+            Ledger Expression (+ / -)
+          </label>
+          <input
+            id={`udhaar-expr-${entry._id}`}
+            type="text"
+            inputMode="text"
+            maxLength={5000}
+            value={exprDraft}
+            onChange={(e) => setExprDraft(e.target.value)}
+            placeholder="e.g. 720+335+15-400"
+            className={`field-input tabular-nums-mono py-2 text-sm ${
+              !preview.valid && !preview.partial ? 'border-danger focus:border-danger' : ''
+            }`}
+          />
+          {preview.error && (
+            <p className="mt-1 text-xs text-danger-light">{preview.error}</p>
           )}
         </div>
-      </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 sm:flex-col sm:items-end sm:gap-2">
-        <span className={`tabular-nums-mono text-lg font-bold ${isPaid ? 'text-ink-muted' : 'text-ink'}`}>
-          ₹{formatInr(entry.amount)}
-        </span>
+        {/* Quick + / - Append & Action Row */}
+        <div className="flex flex-col gap-2.5 border-t border-line pt-3 sm:flex-row sm:items-center sm:justify-between">
+          {/* Quick Append */}
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              min="0.01"
+              step="any"
+              value={appendAmt}
+              onChange={(e) => setAppendAmt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleQuickAppend('+');
+                }
+              }}
+              placeholder="Amount"
+              aria-label={`Quick amount for ${entry.name}`}
+              className="field-input tabular-nums-mono w-28 py-1.5 text-xs sm:w-32 sm:text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => handleQuickAppend('+')}
+              disabled={busy || !appendAmt.trim() || Number(appendAmt) <= 0}
+              title="Add to ledger"
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Plus size={13} />
+              <span>Add</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQuickAppend('-')}
+              disabled={busy || !appendAmt.trim() || Number(appendAmt) <= 0}
+              title="Subtract from ledger"
+              className="inline-flex items-center gap-1 rounded-lg border border-success/30 bg-success/10 px-2.5 py-1.5 text-xs font-semibold text-success-light transition-colors hover:bg-success/20 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Minus size={13} />
+              <span>Sub</span>
+            </button>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {confirmDelete ? (
-            <>
-              <button
-                type="button"
-                onClick={() => onConfirmDelete(entry._id)}
-                disabled={busy}
-                className="btn-danger px-2.5 py-1 text-xs"
-              >
-                {busy ? 'Deleting…' : 'Confirm'}
-              </button>
-              <button
-                type="button"
-                onClick={onCancelDelete}
-                disabled={busy}
-                className="rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink-muted hover:bg-elevated hover:text-ink"
-              >
-                Cancel
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => onToggleStatus(entry)}
-                disabled={busy}
-                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
-                  isPaid
-                    ? 'border-line bg-surface text-ink-muted hover:bg-elevated hover:text-ink'
-                    : 'border-success/30 bg-success/10 text-success-light hover:bg-success/20'
-                }`}
-              >
-                {isPaid ? <RotateCcw size={12} /> : <Check size={12} />}
-                <span>{isPaid ? 'Undo' : 'Mark Paid'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onStartEdit(entry)}
-                disabled={busy}
-                title={`Edit ${entry.name}`}
-                aria-label={`Edit ${entry.name}`}
-                className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-xs font-medium text-ink transition-colors hover:bg-elevated disabled:opacity-50"
-              >
-                <Pencil size={12} />
-                <span className="hidden sm:inline">Edit</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onRequestDelete(entry._id)}
-                disabled={busy}
-                title={`Delete ${entry.name}`}
-                aria-label={`Delete ${entry.name}`}
-                className="rounded-md border border-danger/30 bg-danger/10 p-1.5 text-danger-light transition-colors hover:bg-danger/20 disabled:opacity-50"
-              >
-                <Trash2 size={12} />
-              </button>
-            </>
-          )}
+          {/* Save / Delete */}
+          <div className="flex items-center justify-end gap-1.5">
+            {confirmDelete ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onDeleteEntry(entry._id)}
+                  disabled={busy}
+                  className="btn-danger px-3 py-1.5 text-xs"
+                >
+                  {busy ? 'Deleting…' : 'Confirm'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  disabled={busy}
+                  className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs text-ink-muted hover:bg-elevated hover:text-ink"
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="submit"
+                  disabled={busy || !preview.valid || !nameDraft.trim()}
+                  className={
+                    isDirty
+                      ? 'btn-primary px-3 py-1.5 text-xs'
+                      : 'inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:bg-elevated hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
+                  }
+                >
+                  <Save size={13} />
+                  <span>{busy ? 'Saving…' : 'Save'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  disabled={busy}
+                  title={`Delete ${entry.name}`}
+                  aria-label={`Delete ${entry.name}`}
+                  className="rounded-lg border border-danger/30 bg-danger/10 p-1.5 text-danger-light transition-colors hover:bg-danger/20 disabled:opacity-40"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </>
+            )}
+          </div>
         </div>
-      </div>
-    </div>
+      </form>
+    </article>
   );
 });
-
-const FILTER_TABS = [
-  { id: 'pending', label: 'Pending' },
-  { id: 'paid', label: 'Paid' },
-  { id: 'all', label: 'All' },
-];
 
 export default function Udhaar() {
   const [adminKey, setAdminKey] = useState(() => sessionStorage.getItem(SESSION_KEY) || '');
@@ -216,36 +351,21 @@ export default function Udhaar() {
   }, [adminKey]);
 
   const [entries, setEntries] = useState([]);
-  const [summary, setSummary] = useState({ totalPending: 0, totalPaid: 0, pendingCount: 0 });
+  const [grandTotal, setGrandTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
-  // Add form state
-  const [form, setForm] = useState(() => ({
-    name: '',
-    amount: '',
-    note: '',
-    dateGiven: todayDateInput(),
-    dueDate: '',
-  }));
+  // Add person form
+  const [newName, setNewName] = useState('');
+  const [newExpression, setNewExpression] = useState('');
   const [creating, setCreating] = useState(false);
 
-  // Filter & search
-  const [filter, setFilter] = useState('pending');
+  // Search
   const [searchQuery, setSearchQuery] = useState('');
-
-  // Inline edit state
-  const [editingId, setEditingId] = useState('');
-  const [editForm, setEditForm] = useState({
-    name: '',
-    amount: '',
-    note: '',
-    dateGiven: '',
-    dueDate: '',
-  });
   const [busyId, setBusyId] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState('');
+
+  const newExprPreview = useMemo(() => evaluateExpression(newExpression), [newExpression]);
 
   function flashNotice(message) {
     setNotice(message);
@@ -258,9 +378,7 @@ export default function Udhaar() {
     setIsAuthenticated(false);
     setKeyInput('');
     setEntries([]);
-    setSummary({ totalPending: 0, totalPaid: 0, pendingCount: 0 });
-    setEditingId('');
-    setConfirmDeleteId('');
+    setGrandTotal(0);
     setNotice('');
     if (message) setError(message);
   }, []);
@@ -285,9 +403,7 @@ export default function Udhaar() {
       try {
         const data = await api.getUdhaar(key);
         setEntries(Array.isArray(data?.entries) ? data.entries : []);
-        if (data?.summary) {
-          setSummary(data.summary);
-        }
+        setGrandTotal(Number.isFinite(Number(data?.grandTotal)) ? Number(data.grandTotal) : 0);
       } catch (err) {
         if (!handleUnauthorized(err)) {
           setError(err.message);
@@ -361,14 +477,13 @@ export default function Udhaar() {
 
   async function handleCreate(e) {
     e.preventDefault();
-    const name = form.name.trim();
-    const amount = Number(form.amount);
+    const name = newName.trim();
     if (!name) {
       setError('Please enter a person\'s name.');
       return;
     }
-    if (!Number.isFinite(amount) || amount < 1) {
-      setError('Amount must be at least ₹1.');
+    if (!newExprPreview.valid) {
+      setError(newExprPreview.error || 'Please fix the expression before adding.');
       return;
     }
 
@@ -377,21 +492,15 @@ export default function Udhaar() {
     try {
       const data = await api.createUdhaar(adminKeyRef.current, {
         name,
-        amount,
-        note: form.note.trim(),
-        dateGiven: form.dateGiven || undefined,
-        dueDate: form.dueDate || null,
+        expression: newExpression.trim(),
       });
-      setEntries((prev) => sortEntriesClient([data.entry, ...prev]));
-      if (data.summary) setSummary(data.summary);
-      setForm({
-        name: '',
-        amount: '',
-        note: '',
-        dateGiven: todayDateInput(),
-        dueDate: '',
-      });
-      flashNotice(`Added ₹${formatInr(data.entry.amount)} for ${data.entry.name}.`);
+      setEntries((prev) => sortByUpdatedDesc([data.entry, ...prev]));
+      if (Number.isFinite(Number(data.grandTotal))) {
+        setGrandTotal(Number(data.grandTotal));
+      }
+      setNewName('');
+      setNewExpression('');
+      flashNotice(`Added ${data.entry.name} (${formatInr(data.entry.total)}).`);
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
     } finally {
@@ -399,24 +508,19 @@ export default function Udhaar() {
     }
   }
 
-  const handleToggleStatus = useCallback(
-    async (entry) => {
-      const nextStatus = entry.status === 'paid' ? 'pending' : 'paid';
-      setBusyId(entry._id);
+  const handleSaveEntry = useCallback(
+    async (id, payload) => {
+      setBusyId(id);
       setError('');
       try {
-        const data = await api.updateUdhaar(adminKeyRef.current, entry._id, {
-          status: nextStatus,
-        });
+        const data = await api.updateUdhaar(adminKeyRef.current, id, payload);
         setEntries((prev) =>
-          sortEntriesClient(prev.map((item) => (item._id === entry._id ? data.entry : item)))
+          sortByUpdatedDesc(prev.map((item) => (item._id === id ? data.entry : item)))
         );
-        if (data.summary) setSummary(data.summary);
-        flashNotice(
-          nextStatus === 'paid'
-            ? `Marked ${entry.name} (₹${formatInr(entry.amount)}) as paid.`
-            : `Moved ${entry.name} back to pending.`
-        );
+        if (Number.isFinite(Number(data.grandTotal))) {
+          setGrandTotal(Number(data.grandTotal));
+        }
+        flashNotice(`Saved ${data.entry.name} (${formatInr(data.entry.total)}).`);
       } catch (err) {
         if (!handleUnauthorized(err)) setError(err.message);
       } finally {
@@ -426,78 +530,41 @@ export default function Udhaar() {
     [handleUnauthorized]
   );
 
-  const handleStartEdit = useCallback((entry) => {
-    setError('');
-    setConfirmDeleteId('');
-    setEditingId(entry._id);
-    setEditForm({
-      name: entry.name || '',
-      amount: String(entry.amount ?? ''),
-      note: entry.note || '',
-      dateGiven: toDateInputValue(entry.dateGiven),
-      dueDate: toDateInputValue(entry.dueDate),
-    });
-  }, []);
+  const handleAppendAmount = useCallback(
+    async (id, appendTerm) => {
+      setBusyId(id);
+      setError('');
+      try {
+        const data = await api.updateUdhaar(adminKeyRef.current, id, { append: appendTerm });
+        setEntries((prev) =>
+          sortByUpdatedDesc(prev.map((item) => (item._id === id ? data.entry : item)))
+        );
+        if (Number.isFinite(Number(data.grandTotal))) {
+          setGrandTotal(Number(data.grandTotal));
+        }
+        flashNotice(`Updated ${data.entry.name} (${appendTerm}) → ${formatInr(data.entry.total)}.`);
+        return true;
+      } catch (err) {
+        if (!handleUnauthorized(err)) setError(err.message);
+        return false;
+      } finally {
+        setBusyId('');
+      }
+    },
+    [handleUnauthorized]
+  );
 
-  const handleCancelEdit = useCallback(() => {
-    setEditingId('');
-  }, []);
-
-  async function handleSaveEdit(e, id) {
-    e.preventDefault();
-    const name = editForm.name.trim();
-    const amount = Number(editForm.amount);
-    if (!name) {
-      setError('Name cannot be empty.');
-      return;
-    }
-    if (!Number.isFinite(amount) || amount < 1) {
-      setError('Amount must be at least ₹1.');
-      return;
-    }
-
-    setBusyId(id);
-    setError('');
-    try {
-      const data = await api.updateUdhaar(adminKeyRef.current, id, {
-        name,
-        amount,
-        note: editForm.note.trim(),
-        dateGiven: editForm.dateGiven || undefined,
-        dueDate: editForm.dueDate || null,
-      });
-      setEntries((prev) =>
-        sortEntriesClient(prev.map((item) => (item._id === id ? data.entry : item)))
-      );
-      if (data.summary) setSummary(data.summary);
-      setEditingId('');
-      flashNotice(`Updated entry for ${data.entry.name}.`);
-    } catch (err) {
-      if (!handleUnauthorized(err)) setError(err.message);
-    } finally {
-      setBusyId('');
-    }
-  }
-
-  const handleRequestDelete = useCallback((id) => {
-    setEditingId('');
-    setConfirmDeleteId(id);
-  }, []);
-
-  const handleCancelDelete = useCallback(() => {
-    setConfirmDeleteId('');
-  }, []);
-
-  const handleConfirmDelete = useCallback(
+  const handleDeleteEntry = useCallback(
     async (id) => {
       setBusyId(id);
       setError('');
       try {
         const data = await api.deleteUdhaar(adminKeyRef.current, id);
         setEntries((prev) => prev.filter((item) => item._id !== id));
-        if (data.summary) setSummary(data.summary);
-        setConfirmDeleteId('');
-        flashNotice('Udhaar entry deleted.');
+        if (Number.isFinite(Number(data.grandTotal))) {
+          setGrandTotal(Number(data.grandTotal));
+        }
+        flashNotice('Ledger entry deleted.');
       } catch (err) {
         if (!handleUnauthorized(err)) setError(err.message);
       } finally {
@@ -509,15 +576,9 @@ export default function Udhaar() {
 
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return entries.filter((entry) => {
-      if (filter !== 'all' && entry.status !== filter) return false;
-      if (!q) return true;
-      return (
-        String(entry.name || '').toLowerCase().includes(q) ||
-        String(entry.note || '').toLowerCase().includes(q)
-      );
-    });
-  }, [entries, filter, searchQuery]);
+    if (!q) return entries;
+    return entries.filter((entry) => String(entry.name || '').toLowerCase().includes(q));
+  }, [entries, searchQuery]);
 
   if (!isAuthenticated) {
     return (
@@ -532,7 +593,7 @@ export default function Udhaar() {
             <code className="rounded border border-line bg-elevated px-1.5 py-0.5 text-xs text-ink">
               ADMIN_KEY
             </code>{' '}
-            to view and manage udhaar entries.
+            to view and manage balances.
           </p>
 
           {error && (
@@ -576,7 +637,7 @@ export default function Udhaar() {
             Udhaar Tracker
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Private ledger for tracking money lent and repayments.
+            Private running ledgers with +/- expression calculator.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -613,118 +674,98 @@ export default function Udhaar() {
         </div>
       )}
 
-      {/* Top Summary Row (2 compact cards) */}
-      <section className="grid grid-cols-2 gap-3 sm:gap-4" aria-label="Udhaar summary">
-        <div className="surface-panel p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium uppercase tracking-wider text-ink-muted">
-              Total Pending
-            </span>
-            <span className="tabular-nums-mono rounded border border-line bg-canvas px-1.5 py-0.5 text-[11px] font-medium text-ink-muted">
-              {summary.pendingCount}
-            </span>
-          </div>
-          <p className="tabular-nums-mono mt-2 text-2xl font-bold text-ink sm:text-3xl">
-            ₹{formatInr(summary.totalPending)}
+      {/* Prominent Top Grand Total Box */}
+      <section className="surface-panel flex items-center justify-between gap-4 p-5 sm:p-6" aria-label="Grand total">
+        <div>
+          <span className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">
+            Grand Total
+          </span>
+          <p className="tabular-nums-mono mt-1 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
+            {loading && entries.length === 0 ? '…' : formatInr(grandTotal)}
           </p>
         </div>
-
-        <div className="surface-panel p-4 sm:p-5">
-          <span className="block text-xs font-medium uppercase tracking-wider text-ink-muted">
-            Total Paid
+        <div className="surface-subtle shrink-0 px-3.5 py-2 text-right">
+          <span className="block text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+            People
           </span>
-          <p className="tabular-nums-mono mt-2 text-2xl font-bold text-success-light sm:text-3xl">
-            ₹{formatInr(summary.totalPaid)}
-          </p>
+          <span className="tabular-nums-mono block text-xl font-bold text-ink">
+            {entries.length}
+          </span>
         </div>
       </section>
 
-      {/* Add Udhaar Form */}
+      {/* Add Person / Expression Form */}
       <section className="surface-panel p-5">
-        <h2 className="text-sm font-semibold uppercase tracking-wider text-ink-muted">
-          Add Udhaar
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+          Add Person
         </h2>
-        <form onSubmit={handleCreate} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <div className="lg:col-span-2">
-            <label htmlFor="udhaar-name" className="mb-1 block text-xs font-medium text-ink-muted">
-              Name
-            </label>
-            <input
-              id="udhaar-name"
-              type="text"
-              maxLength={120}
-              value={form.name}
-              onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-              placeholder="Person's name"
-              className="field-input py-2"
-              required
-            />
+        <form onSubmit={handleCreate} className="mt-4 space-y-3">
+          <div className="grid gap-3 sm:grid-cols-[200px_1fr_auto] sm:items-end">
+            <div>
+              <label htmlFor="udhaar-new-name" className="mb-1 block text-xs font-medium text-ink-muted">
+                Name
+              </label>
+              <input
+                id="udhaar-new-name"
+                type="text"
+                maxLength={120}
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="e.g. Siba"
+                className="field-input py-2 text-sm"
+                required
+              />
+            </div>
+
+            <div>
+              <label htmlFor="udhaar-new-expression" className="mb-1 block text-xs font-medium text-ink-muted">
+                Expression (+ / -)
+              </label>
+              <input
+                id="udhaar-new-expression"
+                type="text"
+                inputMode="text"
+                maxLength={5000}
+                value={newExpression}
+                onChange={(e) => setNewExpression(e.target.value)}
+                placeholder="720+335+15-400+272"
+                className={`field-input tabular-nums-mono py-2 text-sm ${
+                  !newExprPreview.valid && !newExprPreview.partial
+                    ? 'border-danger focus:border-danger'
+                    : ''
+                }`}
+              />
+            </div>
+
+            <div className="surface-subtle flex items-center justify-between gap-3 px-3.5 py-1.5 sm:min-w-[130px] sm:flex-col sm:items-end sm:gap-0">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+                Live Total
+              </span>
+              <span
+                className={`tabular-nums-mono text-lg font-bold ${
+                  !newExprPreview.valid && !newExprPreview.partial
+                    ? 'text-danger-light'
+                    : newExprPreview.total < 0
+                    ? 'text-success-light'
+                    : 'text-ink'
+                }`}
+              >
+                {newExprPreview.total !== null ? formatInr(newExprPreview.total) : 'Invalid'}
+              </span>
+            </div>
           </div>
 
-          <div>
-            <label htmlFor="udhaar-amount" className="mb-1 block text-xs font-medium text-ink-muted">
-              Amount (₹)
-            </label>
-            <input
-              id="udhaar-amount"
-              type="number"
-              min="1"
-              step="any"
-              value={form.amount}
-              onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
-              placeholder="500"
-              className="field-input tabular-nums-mono py-2"
-              required
-            />
-          </div>
-
-          <div>
-            <label htmlFor="udhaar-date-given" className="mb-1 block text-xs font-medium text-ink-muted">
-              Date Given
-            </label>
-            <input
-              id="udhaar-date-given"
-              type="date"
-              value={form.dateGiven}
-              onChange={(e) => setForm((p) => ({ ...p, dateGiven: e.target.value }))}
-              className="field-input py-2"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="udhaar-due-date" className="mb-1 block text-xs font-medium text-ink-muted">
-              Due Date (opt.)
-            </label>
-            <input
-              id="udhaar-due-date"
-              type="date"
-              value={form.dueDate}
-              onChange={(e) => setForm((p) => ({ ...p, dueDate: e.target.value }))}
-              className="field-input py-2"
-            />
-          </div>
-
-          <div className="sm:col-span-2 lg:col-span-5">
-            <label htmlFor="udhaar-note" className="mb-1 block text-xs font-medium text-ink-muted">
-              Note (optional)
-            </label>
-            <input
-              id="udhaar-note"
-              type="text"
-              maxLength={500}
-              value={form.note}
-              onChange={(e) => setForm((p) => ({ ...p, note: e.target.value }))}
-              placeholder="Reason or details"
-              className="field-input py-2"
-            />
-          </div>
-
-          <div className="flex items-end sm:col-span-2 lg:col-span-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-h-[16px]">
+              {newExprPreview.error && (
+                <p className="text-xs text-danger-light">{newExprPreview.error}</p>
+              )}
+            </div>
             <button
               id="udhaar-add-btn"
               type="submit"
-              disabled={creating}
-              className="btn-primary w-full py-2"
+              disabled={creating || !newName.trim() || !newExprPreview.valid}
+              className="btn-primary py-2"
             >
               <Plus size={16} />
               <span>{creating ? 'Adding…' : 'Add'}</span>
@@ -733,30 +774,13 @@ export default function Udhaar() {
         </form>
       </section>
 
-      {/* Filter Tabs, Search & Entries List */}
-      <section className="surface-panel p-5">
-        <div className="flex flex-col gap-3 border-b border-line pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-1 rounded-lg border border-line bg-canvas p-1">
-            {FILTER_TABS.map(({ id, label }) => {
-              const active = filter === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setFilter(id)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    active
-                      ? 'bg-accent text-canvas'
-                      : 'text-ink-muted hover:bg-elevated hover:text-ink'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="relative sm:w-60">
+      {/* Search & Person Ledger Cards */}
+      <section className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+            Ledgers ({filteredEntries.length})
+          </h2>
+          <div className="relative sm:w-64">
             <Search
               size={14}
               className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted"
@@ -772,107 +796,30 @@ export default function Udhaar() {
           </div>
         </div>
 
-        <div className="mt-4 space-y-2.5">
-          {loading && entries.length === 0 ? (
-            <div className="py-8 text-center text-sm text-ink-muted">Loading entries…</div>
-          ) : filteredEntries.length === 0 ? (
-            <div className="py-8 text-center text-sm text-ink-muted">
-              {entries.length === 0
-                ? 'No udhaar entries yet.'
-                : `No ${filter === 'all' ? '' : `${filter} `}entries match your search.`}
-            </div>
-          ) : (
-            filteredEntries.map((entry) =>
-              editingId === entry._id ? (
-                <form
-                  key={entry._id}
-                  onSubmit={(e) => handleSaveEdit(e, entry._id)}
-                  className="surface-subtle space-y-3 border-accent/60 p-4"
-                >
-                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                    <input
-                      type="text"
-                      maxLength={120}
-                      value={editForm.name}
-                      onChange={(e) => setEditForm((p) => ({ ...p, name: e.target.value }))}
-                      placeholder="Name"
-                      aria-label="Edit name"
-                      className="field-input py-1.5 text-sm"
-                      required
-                    />
-                    <input
-                      type="number"
-                      min="1"
-                      step="any"
-                      value={editForm.amount}
-                      onChange={(e) => setEditForm((p) => ({ ...p, amount: e.target.value }))}
-                      placeholder="Amount"
-                      aria-label="Edit amount"
-                      className="field-input tabular-nums-mono py-1.5 text-sm"
-                      required
-                    />
-                    <input
-                      type="date"
-                      value={editForm.dateGiven}
-                      onChange={(e) => setEditForm((p) => ({ ...p, dateGiven: e.target.value }))}
-                      aria-label="Edit date given"
-                      className="field-input py-1.5 text-sm"
-                    />
-                    <input
-                      type="date"
-                      value={editForm.dueDate}
-                      onChange={(e) => setEditForm((p) => ({ ...p, dueDate: e.target.value }))}
-                      aria-label="Edit due date"
-                      className="field-input py-1.5 text-sm"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                    <input
-                      type="text"
-                      maxLength={500}
-                      value={editForm.note}
-                      onChange={(e) => setEditForm((p) => ({ ...p, note: e.target.value }))}
-                      placeholder="Note (optional)"
-                      aria-label="Edit note"
-                      className="field-input flex-1 py-1.5 text-sm"
-                    />
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="submit"
-                        disabled={busyId === entry._id}
-                        className="btn-primary flex-1 px-3 py-1.5 text-xs sm:flex-none"
-                      >
-                        <Save size={13} />
-                        <span>{busyId === entry._id ? 'Saving…' : 'Save'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCancelEdit}
-                        disabled={busyId === entry._id}
-                        aria-label="Cancel edit"
-                        className="rounded-lg border border-line bg-surface p-1.5 text-ink-muted hover:bg-elevated hover:text-ink"
-                      >
-                        <X size={15} />
-                      </button>
-                    </div>
-                  </div>
-                </form>
-              ) : (
-                <UdhaarRow
-                  key={entry._id}
-                  entry={entry}
-                  busy={busyId === entry._id}
-                  confirmDelete={confirmDeleteId === entry._id}
-                  onToggleStatus={handleToggleStatus}
-                  onStartEdit={handleStartEdit}
-                  onRequestDelete={handleRequestDelete}
-                  onCancelDelete={handleCancelDelete}
-                  onConfirmDelete={handleConfirmDelete}
-                />
-              )
-            )
-          )}
-        </div>
+        {loading && entries.length === 0 ? (
+          <div className="surface-panel px-5 py-8 text-center text-sm text-ink-muted">
+            Loading ledgers…
+          </div>
+        ) : filteredEntries.length === 0 ? (
+          <div className="surface-panel px-5 py-8 text-center text-sm text-ink-muted">
+            {entries.length === 0
+              ? 'No udhaar ledgers yet. Add someone above to get started.'
+              : 'No person matches your search.'}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {filteredEntries.map((entry) => (
+              <UdhaarLedgerCard
+                key={entry._id}
+                entry={entry}
+                busy={busyId === entry._id}
+                onSaveEntry={handleSaveEntry}
+                onAppendAmount={handleAppendAmount}
+                onDeleteEntry={handleDeleteEntry}
+              />
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

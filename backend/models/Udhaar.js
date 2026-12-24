@@ -8,40 +8,25 @@ const udhaarSchema = new mongoose.Schema(
       trim: true,
       maxlength: 120,
     },
-    amount: {
-      type: Number,
-      required: true,
-      min: 1,
-    },
-    note: {
+    expression: {
       type: String,
       default: '',
       trim: true,
-      maxlength: 500,
+      maxlength: 5000,
     },
-    dateGiven: {
+    total: {
+      type: Number,
+      required: true,
+      default: 0,
+    },
+    updatedAt: {
       type: Date,
       default: Date.now,
       index: true,
     },
-    dueDate: {
-      type: Date,
-      default: null,
-    },
-    status: {
-      type: String,
-      enum: ['pending', 'paid'],
-      default: 'pending',
-      index: true,
-    },
-    paidAt: {
-      type: Date,
-      default: null,
-    },
   },
   {
     versionKey: false,
-    timestamps: true,
   }
 );
 
