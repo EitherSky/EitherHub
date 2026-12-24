@@ -11,6 +11,7 @@ router.use(adminAuth);
 const ALLOWED_CHARS_REGEX = /^[0-9+\-.\s]+$/;
 const SPACE_BETWEEN_DIGITS_REGEX = /\d\s+\d/;
 const TOKEN_REGEX = /([+-]?)(\d+(?:\.\d+)?|\.\d+)/y;
+const RAW_LINE_REGEX = /^([^\d+-]+?)(?:\s*[:=]\s*|\s+)([+-]?\s*(?:\d|\.\d)[0-9+\-.\s]*)$/;
 const APPEND_REGEX = /^([+-])\s*(\d+(?:\.\d+)?|\.\d+)$/;
 
 function roundCurrency(value) {
@@ -18,6 +19,10 @@ function roundCurrency(value) {
   if (!Number.isFinite(num)) return 0;
   const rounded = Number(num.toFixed(2));
   return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 // Safe sequential parser for +/- expressions (no eval, no new Function)
@@ -98,6 +103,34 @@ function parseExpression(raw) {
   };
 }
 
+function parseRawLine(line) {
+  const trimmed = String(line || '').trim();
+  const match = RAW_LINE_REGEX.exec(trimmed);
+  if (!match) {
+    return {
+      valid: false,
+      error: `Invalid format "${trimmed.slice(0, 40)}". Use: Name 720+335-400`,
+    };
+  }
+
+  const name = match[1].trim();
+  if (!name || name.length > 120) {
+    return { valid: false, error: 'Name must be between 1 and 120 characters.' };
+  }
+
+  const parsedExpr = parseExpression(match[2]);
+  if (!parsedExpr.valid) {
+    return { valid: false, error: `${name}: ${parsedExpr.error}` };
+  }
+
+  return {
+    valid: true,
+    name,
+    expression: parsedExpr.expression,
+    total: parsedExpr.total,
+  };
+}
+
 function normalizeAppend(rawAppend) {
   if (typeof rawAppend !== 'string') {
     return { valid: false, error: 'append must be a string like "+100" or "-500".' };
@@ -107,9 +140,7 @@ function normalizeAppend(rawAppend) {
   if (!match) {
     return { valid: false, error: 'append must start with + or - followed by a valid amount (e.g. "+100" or "-500").' };
   }
-  const sign = match[1];
-  const amount = match[2];
-  return { valid: true, term: `${sign}${amount}` };
+  return { valid: true, term: `${match[1]}${match[2]}` };
 }
 
 function computeGrandTotal(entries) {
@@ -129,6 +160,26 @@ async function fetchEntriesAndTotals() {
   };
 }
 
+async function saveParsedEntry({ name, expression, total }, upsert) {
+  const now = new Date();
+  if (upsert) {
+    const existing = await Udhaar.findOneAndUpdate(
+      { name: new RegExp(`^${escapeRegex(name)}$`, 'i') },
+      { $set: { name, expression, total, updatedAt: now } },
+      { new: true, runValidators: true }
+    ).lean();
+    if (existing) return existing;
+  }
+
+  const created = await Udhaar.create({
+    name,
+    expression,
+    total,
+    updatedAt: now,
+  });
+  return created.toObject();
+}
+
 // GET /api/udhaar (admin-only)
 router.get('/', async (req, res, next) => {
   try {
@@ -139,30 +190,65 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-// POST /api/udhaar (admin-only)
+// POST /api/udhaar (admin-only) — supports { raw } (single or multi-line) or { name, expression }
 router.post('/', async (req, res, next) => {
   try {
     const body = req.body || {};
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    if (!name || name.length > 120) {
-      return res.status(400).json({ error: 'name is required (max 120 characters).' });
+    const upsert = Boolean(body.upsert || body.updateExisting);
+    const itemsToSave = [];
+
+    if (body.raw !== undefined) {
+      if (typeof body.raw !== 'string') {
+        return res.status(400).json({ error: 'raw must be a string.' });
+      }
+      const lines = body.raw
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+      if (lines.length === 0) {
+        return res.status(400).json({ error: 'Paste at least one line like: Siba 720+335-400' });
+      }
+      if (lines.length > 100) {
+        return res.status(400).json({ error: 'Maximum 100 lines can be saved at once.' });
+      }
+
+      for (let i = 0; i < lines.length; i += 1) {
+        const parsedLine = parseRawLine(lines[i]);
+        if (!parsedLine.valid) {
+          return res.status(400).json({
+            error: lines.length > 1 ? `Line ${i + 1}: ${parsedLine.error}` : parsedLine.error,
+          });
+        }
+        itemsToSave.push(parsedLine);
+      }
+    } else {
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!name || name.length > 120) {
+        return res.status(400).json({ error: 'name is required (max 120 characters).' });
+      }
+
+      const parsed = parseExpression(body.expression ?? '');
+      if (!parsed.valid) {
+        return res.status(400).json({ error: parsed.error });
+      }
+      itemsToSave.push({
+        name,
+        expression: parsed.expression,
+        total: parsed.total,
+      });
     }
 
-    const parsed = parseExpression(body.expression ?? '');
-    if (!parsed.valid) {
-      return res.status(400).json({ error: parsed.error });
+    const savedEntries = [];
+    for (const item of itemsToSave) {
+      const saved = await saveParsedEntry(item, upsert);
+      savedEntries.push(saved);
     }
-
-    const entry = await Udhaar.create({
-      name,
-      expression: parsed.expression,
-      total: parsed.total,
-      updatedAt: new Date(),
-    });
 
     const { grandTotal, count } = await fetchEntriesAndTotals();
     return res.status(201).json({
-      entry: entry.toObject(),
+      entry: savedEntries[0],
+      entries: savedEntries,
       grandTotal,
       count,
     });
