@@ -39,6 +39,17 @@ const settingsSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    smmMarkupPercent: {
+      type: Number,
+      default: 20,
+      min: 0,
+      max: 1000,
+    },
+    smmCustomRates: {
+      type: Map,
+      of: Number,
+      default: () => ({}),
+    },
     updatedAt: {
       type: Date,
       default: Date.now,

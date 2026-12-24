@@ -398,7 +398,7 @@ export default function Smm() {
                   {estimatedCost !== null ? formatRate(estimatedCost) : '—'}
                 </p>
                 <span className="mt-0.5 text-[11px] text-ink-muted">
-                  {selectedService ? 'Based on provider rate / 1K' : 'Select a service to estimate'}
+                  {selectedService ? 'Based on listed rate / 1K' : 'Select a service to estimate'}
                 </span>
               </div>
             </div>

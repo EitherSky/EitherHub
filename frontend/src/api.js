@@ -107,6 +107,18 @@ export const api = {
     request('/api/smm/balance', {
       headers: adminHeaders(adminKey),
     }),
+
+  getSmmPricing: (adminKey) =>
+    request('/api/smm/pricing', {
+      headers: adminHeaders(adminKey),
+    }),
+
+  updateSmmPricing: (adminKey, payload) =>
+    request('/api/smm/pricing', {
+      method: 'PUT',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
 };
 
 export default api;

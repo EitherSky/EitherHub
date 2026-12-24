@@ -1,15 +1,18 @@
 const express = require('express');
+const mongoose = require('mongoose');
+const Settings = require('../models/Settings');
 const adminAuth = require('../middleware/adminAuth');
 
 const router = express.Router();
 
 const DEFAULT_SMM_API_URL = 'https://easysmmpanel.com/api/v2';
+const DEFAULT_MARKUP_PERCENT = 20;
 const SERVICES_CACHE_TTL_MS = 7 * 60 * 1000; // 7 minutes
 const REQUEST_TIMEOUT_MS = 15000;
 const ORDER_RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const ORDER_RATE_LIMIT_MAX = 10;
 
-let servicesCache = null; // { services: Array, cachedAt: string, expiresAt: number }
+let servicesCache = null; // { services: Array (with base rates), cachedAt: string, expiresAt: number }
 let inFlightServices = null;
 const orderAttemptsByIp = new Map();
 
@@ -32,6 +35,18 @@ function toPositiveInteger(value) {
   if (!/^\d+$/.test(str)) return null;
   const num = Number(str);
   return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
+function toFiniteNumber(value) {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+function roundPublicRate(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return value;
+  const decimals = num < 1 ? 4 : 2;
+  return Number(num.toFixed(decimals));
 }
 
 function isValidHttpUrl(value) {
@@ -71,6 +86,91 @@ function checkOrderRateLimit(ip) {
   }
 
   return true;
+}
+
+function mapToPlainObject(value) {
+  if (!value) return {};
+  if (value instanceof Map) {
+    const obj = {};
+    for (const [k, v] of value.entries()) {
+      const num = Number(v);
+      if (Number.isFinite(num) && num > 0) {
+        obj[String(k)] = num;
+      }
+    }
+    return obj;
+  }
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const obj = {};
+    for (const [k, v] of Object.entries(value)) {
+      const num = Number(v);
+      if (Number.isFinite(num) && num > 0) {
+        obj[String(k)] = num;
+      }
+    }
+    return obj;
+  }
+  return {};
+}
+
+function serializePricing(settings) {
+  const markupPercent = Number.isFinite(Number(settings?.smmMarkupPercent))
+    ? Number(settings.smmMarkupPercent)
+    : DEFAULT_MARKUP_PERCENT;
+  const customRates = mapToPlainObject(settings?.smmCustomRates);
+  return {
+    markupPercent,
+    customRates,
+    updatedAt: settings?.updatedAt || null,
+  };
+}
+
+function requireDatabase(req, res, next) {
+  if (mongoose.connection.readyState !== 1) {
+    return res.status(503).json({
+      error: 'Database is currently unavailable. Please check MONGO_URI and try again shortly.',
+    });
+  }
+  return next();
+}
+
+async function getPricingForPublicServices() {
+  if (mongoose.connection.readyState !== 1) {
+    return { markupPercent: DEFAULT_MARKUP_PERCENT, customRates: {} };
+  }
+  try {
+    const settings = await Settings.getSingleton();
+    const { markupPercent, customRates } = serializePricing(settings);
+    return { markupPercent, customRates };
+  } catch (err) {
+    console.warn('[SMM Pricing] Failed to load Settings from DB, using defaults:', err.message);
+    return { markupPercent: DEFAULT_MARKUP_PERCENT, customRates: {} };
+  }
+}
+
+function applyPricingToService(baseService, pricing) {
+  const serviceIdKey = String(baseService.service);
+  const customRate = pricing.customRates[serviceIdKey];
+  let publicRate = baseService.rate;
+
+  if (Number.isFinite(customRate) && customRate > 0) {
+    publicRate = roundPublicRate(customRate);
+  } else if (Number.isFinite(Number(baseService.rate))) {
+    publicRate = roundPublicRate(Number(baseService.rate) * (1 + pricing.markupPercent / 100));
+  }
+
+  return {
+    service: baseService.service,
+    name: baseService.name,
+    category: baseService.category,
+    type: baseService.type,
+    rate: publicRate,
+    min: baseService.min,
+    max: baseService.max,
+    refill: baseService.refill,
+    cancel: baseService.cancel,
+    ...(baseService.description ? { description: baseService.description } : {}),
+  };
 }
 
 function normalizeService(raw) {
@@ -169,7 +269,7 @@ async function callSmmApi(action, params = {}) {
   return data;
 }
 
-async function getCachedServices() {
+async function getCachedBaseServices() {
   const now = Date.now();
   if (servicesCache && now < servicesCache.expiresAt) {
     return {
@@ -204,11 +304,114 @@ async function getCachedServices() {
   return inFlightServices;
 }
 
-// GET /api/smm/services (public, cached 7 minutes in memory)
+// GET /api/smm/pricing (admin-only, MongoDB-backed)
+router.get('/pricing', adminAuth, requireDatabase, async (req, res, next) => {
+  try {
+    const settings = await Settings.getSingleton();
+    return res.json(serializePricing(settings));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// PUT /api/smm/pricing (admin-only, MongoDB-backed)
+router.put('/pricing', adminAuth, requireDatabase, async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const setOps = {};
+    const unsetOps = {};
+
+    if (body.markupPercent !== undefined) {
+      const value = toFiniteNumber(body.markupPercent);
+      if (value === null || value < 0 || value > 1000) {
+        return res.status(400).json({ error: 'markupPercent must be a number between 0 and 1000.' });
+      }
+      setOps.smmMarkupPercent = Number(value.toFixed(2));
+    }
+
+    if (body.customRates !== undefined) {
+      if (!body.customRates || typeof body.customRates !== 'object' || Array.isArray(body.customRates)) {
+        return res.status(400).json({ error: 'customRates must be an object mapping serviceId to rate.' });
+      }
+      const nextMap = {};
+      for (const [rawId, rawRate] of Object.entries(body.customRates)) {
+        const serviceId = toPositiveInteger(rawId);
+        const rate = toFiniteNumber(rawRate);
+        if (!serviceId) {
+          return res.status(400).json({ error: `Invalid service ID "${rawId}" in customRates.` });
+        }
+        if (rate === null || rate <= 0) {
+          return res.status(400).json({ error: `Custom rate for service #${serviceId} must be a positive number.` });
+        }
+        nextMap[String(serviceId)] = Number(rate.toFixed(4));
+      }
+      setOps.smmCustomRates = nextMap;
+    }
+
+    if (body.setCustomRate !== undefined) {
+      const entry = body.setCustomRate || {};
+      const serviceId = toPositiveInteger(entry.serviceId ?? entry.service);
+      const rate = toFiniteNumber(entry.rate);
+      if (!serviceId) {
+        return res.status(400).json({ error: 'setCustomRate.serviceId must be a valid positive integer.' });
+      }
+      if (rate === null || rate <= 0) {
+        return res.status(400).json({ error: 'setCustomRate.rate must be a positive number.' });
+      }
+      setOps[`smmCustomRates.${serviceId}`] = Number(rate.toFixed(4));
+    }
+
+    const deleteIdRaw = body.deleteCustomRate ?? body.removeCustomRate;
+    if (deleteIdRaw !== undefined) {
+      const serviceId = toPositiveInteger(deleteIdRaw);
+      if (!serviceId) {
+        return res.status(400).json({ error: 'deleteCustomRate must be a valid positive integer service ID.' });
+      }
+      unsetOps[`smmCustomRates.${serviceId}`] = '';
+    }
+
+    if (Object.keys(setOps).length === 0 && Object.keys(unsetOps).length === 0) {
+      return res.status(400).json({
+        error: 'Provide markupPercent, customRates, setCustomRate, or deleteCustomRate to update.',
+      });
+    }
+
+    setOps.updatedAt = new Date();
+    const updateDoc = {
+      $set: setOps,
+      $setOnInsert: { key: 'global' },
+    };
+    if (Object.keys(unsetOps).length > 0) {
+      updateDoc.$unset = unsetOps;
+    }
+
+    const settings = await Settings.findOneAndUpdate(
+      { key: 'global' },
+      updateDoc,
+      { new: true, upsert: true, setDefaultsOnInsert: true, runValidators: true }
+    );
+
+    return res.json(serializePricing(settings));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// GET /api/smm/services (public, base catalog cached 7m in memory, public rates marked up live)
 router.get('/services', async (req, res, next) => {
   try {
-    const payload = await getCachedServices();
-    return res.json(payload);
+    const [basePayload, pricing] = await Promise.all([
+      getCachedBaseServices(),
+      getPricingForPublicServices(),
+    ]);
+
+    const services = basePayload.services.map((service) => applyPricingToService(service, pricing));
+
+    return res.json({
+      services,
+      cached: basePayload.cached,
+      cachedAt: basePayload.cachedAt,
+    });
   } catch (err) {
     return next(err);
   }
@@ -239,7 +442,7 @@ router.post('/order', async (req, res, next) => {
       return res.status(400).json({ error: 'quantity must be a valid positive integer.' });
     }
 
-    // Validate against cached/fetched service limits when available
+    // Validate against cached service limits when available
     if (servicesCache && Array.isArray(servicesCache.services)) {
       const matched = servicesCache.services.find((s) => Number(s.service) === serviceId);
       if (!matched) {

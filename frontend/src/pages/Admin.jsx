@@ -4,6 +4,8 @@ import {
   CheckCircle2,
   KeyRound,
   LogOut,
+  Pencil,
+  Percent,
   Plus,
   RefreshCw,
   Save,
@@ -81,9 +83,24 @@ export default function Admin() {
   const [loadingSmmBalance, setLoadingSmmBalance] = useState(false);
   const [smmBalanceError, setSmmBalanceError] = useState('');
 
+  // SMM Pricing & Rates state
+  const [smmMarkupInput, setSmmMarkupInput] = useState('20');
+  const [smmCustomRates, setSmmCustomRates] = useState({});
+  const [loadingSmmPricing, setLoadingSmmPricing] = useState(false);
+  const [savingSmmPricing, setSavingSmmPricing] = useState(false);
+  const [smmPricingNotice, setSmmPricingNotice] = useState('');
+  const [smmPricingError, setSmmPricingError] = useState('');
+  const [customRateServiceId, setCustomRateServiceId] = useState('');
+  const [customRateValue, setCustomRateValue] = useState('');
+
   function flashNotice(message) {
     setNotice(message);
     setTimeout(() => setNotice((prev) => (prev === message ? '' : prev)), 3000);
+  }
+
+  function flashSmmPricingNotice(message) {
+    setSmmPricingNotice(message);
+    setTimeout(() => setSmmPricingNotice((prev) => (prev === message ? '' : prev)), 3000);
   }
 
   function handleLogout(message = '') {
@@ -93,6 +110,9 @@ export default function Admin() {
     setKeyInput('');
     setSmmBalance(null);
     setSmmBalanceError('');
+    setSmmCustomRates({});
+    setSmmPricingError('');
+    setSmmPricingNotice('');
     if (message) setError(message);
   }
 
@@ -124,6 +144,97 @@ export default function Admin() {
     [handleUnauthorized]
   );
 
+  const loadSmmPricing = useCallback(
+    async (activeKey) => {
+      const key = activeKey || adminKeyRef.current;
+      if (!key) return;
+      setLoadingSmmPricing(true);
+      setSmmPricingError('');
+      try {
+        const data = await api.getSmmPricing(key);
+        setSmmMarkupInput(String(data?.markupPercent ?? 20));
+        setSmmCustomRates(data?.customRates && typeof data.customRates === 'object' ? data.customRates : {});
+      } catch (err) {
+        if (!handleUnauthorized(err)) {
+          setSmmPricingError(err.message);
+        }
+      } finally {
+        setLoadingSmmPricing(false);
+      }
+    },
+    [handleUnauthorized]
+  );
+
+  async function handleSaveSmmMarkup(e) {
+    e.preventDefault();
+    const parsed = Number(smmMarkupInput);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1000) {
+      setSmmPricingError('Global markup % must be a number between 0 and 1000.');
+      return;
+    }
+
+    setSavingSmmPricing(true);
+    setSmmPricingError('');
+    try {
+      const updated = await api.updateSmmPricing(adminKeyRef.current, { markupPercent: parsed });
+      setSmmMarkupInput(String(updated.markupPercent));
+      setSmmCustomRates(updated.customRates || {});
+      flashSmmPricingNotice(`Global markup saved (+${updated.markupPercent}%).`);
+    } catch (err) {
+      if (!handleUnauthorized(err)) setSmmPricingError(err.message);
+    } finally {
+      setSavingSmmPricing(false);
+    }
+  }
+
+  async function handleSaveCustomRate(e) {
+    e.preventDefault();
+    const serviceId = String(customRateServiceId).trim();
+    const rate = Number(customRateValue);
+    if (!/^\d+$/.test(serviceId) || Number(serviceId) <= 0) {
+      setSmmPricingError('Service ID must be a positive integer.');
+      return;
+    }
+    if (!Number.isFinite(rate) || rate <= 0) {
+      setSmmPricingError('Custom rate per 1K must be a positive number.');
+      return;
+    }
+
+    setSavingSmmPricing(true);
+    setSmmPricingError('');
+    try {
+      const updated = await api.updateSmmPricing(adminKeyRef.current, {
+        setCustomRate: { serviceId: Number(serviceId), rate },
+      });
+      setSmmMarkupInput(String(updated.markupPercent));
+      setSmmCustomRates(updated.customRates || {});
+      setCustomRateServiceId('');
+      setCustomRateValue('');
+      flashSmmPricingNotice(`Custom rate saved for service #${serviceId}.`);
+    } catch (err) {
+      if (!handleUnauthorized(err)) setSmmPricingError(err.message);
+    } finally {
+      setSavingSmmPricing(false);
+    }
+  }
+
+  async function handleDeleteCustomRate(serviceId) {
+    setSavingSmmPricing(true);
+    setSmmPricingError('');
+    try {
+      const updated = await api.updateSmmPricing(adminKeyRef.current, {
+        deleteCustomRate: Number(serviceId),
+      });
+      setSmmMarkupInput(String(updated.markupPercent));
+      setSmmCustomRates(updated.customRates || {});
+      flashSmmPricingNotice(`Removed custom rate for service #${serviceId}.`);
+    } catch (err) {
+      if (!handleUnauthorized(err)) setSmmPricingError(err.message);
+    } finally {
+      setSavingSmmPricing(false);
+    }
+  }
+
   const loadDashboard = useCallback(
     async (activeKey) => {
       setLoadingData(true);
@@ -131,6 +242,7 @@ export default function Admin() {
       const keyToUse = activeKey || adminKeyRef.current;
       if (keyToUse) {
         loadSmmBalance(keyToUse);
+        loadSmmPricing(keyToUse);
       }
       try {
         const [statsData, tradeData] = await Promise.all([
@@ -155,7 +267,7 @@ export default function Admin() {
         setLoadingData(false);
       }
     },
-    [loadSmmBalance]
+    [loadSmmBalance, loadSmmPricing]
   );
 
   // Verify any saved sessionStorage key on mount
@@ -432,44 +544,204 @@ export default function Admin() {
         </div>
       )}
 
-      {/* SMM Provider Balance */}
-      <section className="surface-panel flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3.5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
-            <Wallet size={18} />
-          </div>
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wider text-ink-muted">
-              SMM Provider Balance
-            </p>
+      {/* SMM Provider Balance & Pricing */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <section className="surface-panel flex flex-col justify-between gap-4 p-5 sm:p-6">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium uppercase tracking-wider text-ink-muted">
+                SMM Provider Balance
+              </p>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
+                <Wallet size={17} />
+              </div>
+            </div>
+
             {smmBalanceError ? (
-              <p className="mt-0.5 text-xs text-terracotta-light">{smmBalanceError}</p>
+              <p className="text-xs leading-relaxed text-terracotta-light">{smmBalanceError}</p>
             ) : (
-              <p className="tabular-nums-mono mt-0.5 text-2xl font-bold text-ink">
-                {loadingSmmBalance && !smmBalance
-                  ? '…'
-                  : smmBalance
-                  ? `${smmBalance.balance} `
-                  : '—'}
-                {smmBalance?.currency && (
-                  <span className="text-sm font-medium text-accent">{smmBalance.currency}</span>
-                )}
+              <div>
+                <p className="tabular-nums-mono text-3xl font-bold text-ink">
+                  {loadingSmmBalance && !smmBalance
+                    ? '…'
+                    : smmBalance
+                    ? `${smmBalance.balance} `
+                    : '—'}
+                  {smmBalance?.currency && (
+                    <span className="text-sm font-medium text-accent">{smmBalance.currency}</span>
+                  )}
+                </p>
+                <p className="mt-1 text-xs text-ink-muted">Live EasySmmPanel account balance.</p>
+              </div>
+            )}
+          </div>
+
+          <button
+            id="admin-refresh-smm-balance-btn"
+            type="button"
+            onClick={() => loadSmmBalance()}
+            disabled={loadingSmmBalance}
+            className="btn-secondary w-full"
+          >
+            <RefreshCw size={14} className={loadingSmmBalance ? 'animate-spin' : ''} />
+            <span>{loadingSmmBalance ? 'Checking…' : 'Check Balance'}</span>
+          </button>
+        </section>
+
+        <section className="surface-panel p-5 sm:p-6 lg:col-span-2">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-ink">SMM Pricing &amp; Rates</h2>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Public <code className="rounded border border-line bg-elevated px-1 py-0.5 text-[11px] text-ink">/smm</code> rates apply custom overrides first, then global markup %.
+              </p>
+            </div>
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
+              <Percent size={17} />
+            </div>
+          </div>
+
+          {smmPricingNotice && (
+            <div className="mt-3 flex items-center gap-2 rounded-lg border border-sage/30 bg-sage/10 px-3 py-2 text-xs text-sage-light">
+              <CheckCircle2 size={14} className="shrink-0" />
+              <span>{smmPricingNotice}</span>
+            </div>
+          )}
+
+          {smmPricingError && (
+            <div className="mt-3 rounded-lg border border-terracotta/35 bg-terracotta/10 px-3 py-2 text-xs text-terracotta-light">
+              {smmPricingError}
+            </div>
+          )}
+
+          {/* Global Markup % */}
+          <form onSubmit={handleSaveSmmMarkup} className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="flex-1 sm:max-w-[220px]">
+              <label htmlFor="smm-markup-input" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                Global Markup (%)
+              </label>
+              <div className="relative">
+                <input
+                  id="smm-markup-input"
+                  type="number"
+                  step="any"
+                  min="0"
+                  max="1000"
+                  value={smmMarkupInput}
+                  onChange={(e) => setSmmMarkupInput(e.target.value)}
+                  className="field-input tabular-nums-mono pr-8"
+                  placeholder="20"
+                  required
+                />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted">
+                  %
+                </span>
+              </div>
+            </div>
+            <button
+              id="save-smm-markup-btn"
+              type="submit"
+              disabled={savingSmmPricing || loadingSmmPricing}
+              className="btn-primary shrink-0"
+            >
+              <Save size={15} />
+              <span>{savingSmmPricing ? 'Saving…' : 'Save Markup'}</span>
+            </button>
+          </form>
+
+          {/* Custom Rate per 1K Override */}
+          <div className="mt-5 border-t border-line pt-4">
+            <p className="mb-2.5 text-xs font-medium text-ink-muted">
+              Custom Rate Override per 1K
+            </p>
+            <form onSubmit={handleSaveCustomRate} className="grid gap-2.5 sm:grid-cols-[1fr_1fr_auto]">
+              <input
+                id="smm-custom-service-id"
+                type="number"
+                min="1"
+                step="1"
+                value={customRateServiceId}
+                onChange={(e) => setCustomRateServiceId(e.target.value)}
+                placeholder="Service ID"
+                className="field-input tabular-nums-mono py-2 text-sm"
+                required
+              />
+              <input
+                id="smm-custom-rate-value"
+                type="number"
+                min="0.0001"
+                step="any"
+                value={customRateValue}
+                onChange={(e) => setCustomRateValue(e.target.value)}
+                placeholder="Custom rate / 1K"
+                className="field-input tabular-nums-mono py-2 text-sm"
+                required
+              />
+              <button
+                id="save-smm-custom-rate-btn"
+                type="submit"
+                disabled={savingSmmPricing || loadingSmmPricing}
+                className="btn-secondary shrink-0 py-2"
+              >
+                <Plus size={15} />
+                <span>Set Rate</span>
+              </button>
+            </form>
+
+            {Object.keys(smmCustomRates).length > 0 ? (
+              <div className="mt-3 max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                {Object.entries(smmCustomRates)
+                  .sort(([a], [b]) => Number(a) - Number(b))
+                  .map(([serviceId, rate]) => (
+                    <div
+                      key={serviceId}
+                      className="surface-subtle flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="tabular-nums-mono font-semibold text-accent">
+                          #{serviceId}
+                        </span>
+                        <span className="tabular-nums-mono text-ink">
+                          {rate} <span className="text-ink-muted">/ 1K</span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomRateServiceId(serviceId);
+                            setCustomRateValue(String(rate));
+                          }}
+                          title={`Edit custom rate for #${serviceId}`}
+                          aria-label={`Edit custom rate for #${serviceId}`}
+                          className="rounded-md p-1.5 text-ink-muted transition-colors hover:bg-elevated hover:text-ink"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomRate(serviceId)}
+                          disabled={savingSmmPricing}
+                          title={`Remove custom rate for #${serviceId}`}
+                          aria-label={`Remove custom rate for #${serviceId}`}
+                          className="rounded-md p-1.5 text-terracotta-light transition-colors hover:bg-terracotta/15 disabled:opacity-50"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-ink-muted">
+                {loadingSmmPricing
+                  ? 'Loading pricing settings…'
+                  : 'No custom overrides yet. All services use the global markup %.'}
               </p>
             )}
           </div>
-        </div>
-
-        <button
-          id="admin-refresh-smm-balance-btn"
-          type="button"
-          onClick={() => loadSmmBalance()}
-          disabled={loadingSmmBalance}
-          className="btn-secondary self-start sm:self-auto"
-        >
-          <RefreshCw size={14} className={loadingSmmBalance ? 'animate-spin' : ''} />
-          <span>{loadingSmmBalance ? 'Checking…' : 'Check Balance'}</span>
-        </button>
-      </section>
+        </section>
+      </div>
 
       {/* Rate Editor & Vouch Manager */}
       <div className="grid gap-6 lg:grid-cols-2">
