@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Award,
   CheckCircle2,
+  IndianRupee,
   KeyRound,
   LogOut,
   Pencil,
@@ -698,7 +700,11 @@ export default function Admin() {
             Authenticated via <code className="rounded border border-line bg-elevated px-1.5 py-0.5 text-xs text-ink">x-admin-key</code>.
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Link to="/udhaar" className="btn-secondary">
+            <IndianRupee size={15} />
+            <span>Udhaar</span>
+          </Link>
           <button type="button" onClick={() => loadDashboard()} className="btn-secondary">
             <RefreshCw size={15} />
             <span>{loadingData || loadingSmmBalance ? 'Refreshing…' : 'Refresh'}</span>

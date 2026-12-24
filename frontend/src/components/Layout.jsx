@@ -3,6 +3,7 @@ import { NavLink } from 'react-router-dom';
 import {
   ArrowLeftRight,
   Home,
+  IndianRupee,
   Menu,
   RefreshCw,
   Share2,
@@ -14,6 +15,7 @@ const NAV_ITEMS = [
   { to: '/', label: 'Hub Home', icon: Home, end: true },
   { to: '/exchange', label: 'Exchange', icon: ArrowLeftRight },
   { to: '/smm', label: 'SMM', icon: Share2 },
+  { to: '/udhaar', label: 'Udhaar', icon: IndianRupee },
   { to: '/admin', label: 'Admin Console', icon: ShieldCheck },
 ];
 

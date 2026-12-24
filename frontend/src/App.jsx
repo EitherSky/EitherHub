@@ -4,6 +4,7 @@ import Layout from './components/Layout.jsx';
 import Home from './pages/Home.jsx';
 import Exchange from './pages/Exchange.jsx';
 import Smm from './pages/Smm.jsx';
+import Udhaar from './pages/Udhaar.jsx';
 import Admin from './pages/Admin.jsx';
 import { DataCacheProvider } from './context/DataCacheContext.jsx';
 import { api } from './api.js';
@@ -71,6 +72,7 @@ export default function App() {
           <Route path="/" element={<Home health={health} onRefreshHealth={refreshHealth} />} />
           <Route path="/exchange" element={<Exchange />} />
           <Route path="/smm" element={<Smm />} />
+          <Route path="/udhaar" element={<Udhaar />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

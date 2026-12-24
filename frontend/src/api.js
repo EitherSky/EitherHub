@@ -128,6 +128,31 @@ export const api = {
       headers: adminHeaders(adminKey),
       body: JSON.stringify({ rates }),
     }),
+
+  getUdhaar: (adminKey) =>
+    request('/api/udhaar', {
+      headers: adminHeaders(adminKey),
+    }),
+
+  createUdhaar: (adminKey, payload) =>
+    request('/api/udhaar', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
+
+  updateUdhaar: (adminKey, id, payload) =>
+    request(`/api/udhaar/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
+
+  deleteUdhaar: (adminKey, id) =>
+    request(`/api/udhaar/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: adminHeaders(adminKey),
+    }),
 };
 
 export default api;
