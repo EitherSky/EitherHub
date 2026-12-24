@@ -3,11 +3,9 @@ import { Link } from 'react-router-dom';
 import {
   ArrowLeftRight,
   ArrowRight,
-  Check,
   RefreshCw,
   Share2,
   ShieldCheck,
-  UserPlus,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useDataCache } from '../context/DataCacheContext.jsx';
@@ -33,25 +31,18 @@ const QUICK_LINKS = [
   },
 ];
 
-function formatNumber(value) {
-  const num = Number(value);
-  return Number.isFinite(num) ? num.toLocaleString('en-IN') : '—';
-}
-
 export default function Home({ health, onRefreshHealth }) {
   const cache = useDataCache();
-  const [stats, setStats] = useState(() => cache.getStats(true));
-  const [loading, setLoading] = useState(() => !cache.getStats());
+  const [rates, setRates] = useState(() => cache.getRates(true));
+  const [loading, setLoading] = useState(() => !cache.getRates());
   const [error, setError] = useState('');
-  const [following, setFollowing] = useState(false);
-  const [followedJustNow, setFollowedJustNow] = useState(false);
 
-  const loadStats = useCallback(
+  const loadRates = useCallback(
     async (force = false) => {
       if (!force) {
-        const cached = cache.getStats();
+        const cached = cache.getRates();
         if (cached) {
-          setStats(cached);
+          setRates(cached);
           setLoading(false);
           return;
         }
@@ -60,9 +51,9 @@ export default function Home({ health, onRefreshHealth }) {
       setLoading(true);
       setError('');
       try {
-        const data = await api.getStats();
-        cache.setStats(data);
-        setStats(data);
+        const data = await api.getRates();
+        cache.setRates(data);
+        setRates(data);
       } catch (err) {
         setError(err.message);
       } finally {
@@ -73,37 +64,12 @@ export default function Home({ health, onRefreshHealth }) {
   );
 
   useEffect(() => {
-    loadStats(false);
-  }, [loadStats]);
-
-  async function handleFollow() {
-    if (following) return;
-    setFollowing(true);
-    setError('');
-    try {
-      const updated = await api.incrementFollow();
-      setStats((prev) => {
-        const next = {
-          ...(prev || {}),
-          followCount: updated.followCount,
-          vouchCount: updated.vouchCount,
-          updatedAt: updated.updatedAt,
-        };
-        cache.setStats(next);
-        return next;
-      });
-      setFollowedJustNow(true);
-      setTimeout(() => setFollowedJustNow(false), 1800);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setFollowing(false);
-    }
-  }
+    loadRates(false);
+  }, [loadRates]);
 
   function handleRefreshAll() {
     onRefreshHealth();
-    loadStats(true);
+    loadRates(true);
   }
 
   const isOnline = health.status === 'online';
@@ -137,8 +103,8 @@ export default function Home({ health, onRefreshHealth }) {
           type="button"
           onClick={handleRefreshAll}
           disabled={loading}
-          title="Refresh stats and status"
-          aria-label="Refresh stats and status"
+          title="Refresh rates and status"
+          aria-label="Refresh rates and status"
           className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:bg-elevated hover:text-ink disabled:opacity-50"
         >
           <RefreshCw size={13} />
@@ -174,80 +140,45 @@ export default function Home({ health, onRefreshHealth }) {
         ))}
       </section>
 
-      {/* Compact 2-Column Overview: Live Stats & Rate Preview */}
-      <section className="grid gap-4 md:grid-cols-2">
-        {/* Live Stats */}
-        <div className="surface-panel p-5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-              Live Stats
-            </h2>
-            <button
-              id="home-follow-btn"
-              type="button"
-              onClick={handleFollow}
-              disabled={following}
-              className="inline-flex items-center gap-1.5 rounded-md border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:bg-elevated disabled:opacity-50"
-            >
-              {followedJustNow ? (
-                <Check size={12} className="text-success" />
-              ) : (
-                <UserPlus size={12} />
-              )}
-              <span>{following ? 'Adding…' : followedJustNow ? 'Followed' : '+1 Follow'}</span>
-            </button>
-          </div>
-
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <div className="surface-subtle px-4 py-3">
-              <span className="block text-xs text-ink-muted">Followers</span>
-              <p className="tabular-nums-mono mt-1 text-2xl font-bold text-ink">
-                {loading && !stats ? '…' : formatNumber(stats?.followCount ?? 0)}
-              </p>
-            </div>
-            <div className="surface-subtle px-4 py-3">
-              <span className="block text-xs text-ink-muted">Vouches</span>
-              <p className="tabular-nums-mono mt-1 text-2xl font-bold text-ink">
-                {loading && !stats ? '…' : formatNumber(stats?.vouchCount ?? 0)}
-              </p>
-            </div>
-          </div>
+      {/* Full-Width Live Rate Preview */}
+      <section className="surface-panel p-5" aria-label="Live rates">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+            Live Rates
+          </h2>
+          <Link
+            to="/exchange"
+            className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted transition-colors hover:text-ink"
+          >
+            <span>Calculator</span>
+            <ArrowRight size={12} />
+          </Link>
         </div>
 
-        {/* Live Rate Preview */}
-        <div className="surface-panel p-5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-              Live Rates
-            </h2>
-            <Link
-              to="/exchange"
-              className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted transition-colors hover:text-ink"
-            >
-              <span>Calculator</span>
-              <ArrowRight size={12} />
-            </Link>
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="surface-subtle px-4 py-3.5">
+            <span className="block text-xs text-ink-muted">I2C</span>
+            <p className="tabular-nums-mono mt-1 text-xl font-bold text-ink">
+              {loading && !rates ? '…' : `₹${rates?.i2cRate ?? '—'}`}
+              {!loading && rates?.i2cRate !== undefined && (
+                <span className="ml-1 text-xs font-normal text-ink-muted">/ $1</span>
+              )}
+            </p>
           </div>
-
-          <div className="mt-4 grid grid-cols-3 gap-3">
-            <div className="surface-subtle px-3 py-3">
-              <span className="block text-[11px] text-ink-muted">I2C</span>
-              <p className="tabular-nums-mono mt-1 text-lg font-bold text-ink">
-                ₹{stats?.i2cRate ?? '—'}
-              </p>
-            </div>
-            <div className="surface-subtle px-3 py-3">
-              <span className="block text-[11px] text-ink-muted">C2I</span>
-              <p className="tabular-nums-mono mt-1 text-lg font-bold text-ink">
-                ₹{stats?.c2iRate ?? '—'}
-              </p>
-            </div>
-            <div className="surface-subtle px-3 py-3">
-              <span className="block text-[11px] text-ink-muted">C2C Fee</span>
-              <p className="tabular-nums-mono mt-1 text-lg font-bold text-ink">
-                {stats?.c2cFeePercent ?? '—'}%
-              </p>
-            </div>
+          <div className="surface-subtle px-4 py-3.5">
+            <span className="block text-xs text-ink-muted">C2I</span>
+            <p className="tabular-nums-mono mt-1 text-xl font-bold text-ink">
+              {loading && !rates ? '…' : `₹${rates?.c2iRate ?? '—'}`}
+              {!loading && rates?.c2iRate !== undefined && (
+                <span className="ml-1 text-xs font-normal text-ink-muted">/ $1</span>
+              )}
+            </p>
+          </div>
+          <div className="surface-subtle px-4 py-3.5">
+            <span className="block text-xs text-ink-muted">C2C Fee</span>
+            <p className="tabular-nums-mono mt-1 text-xl font-bold text-ink">
+              {loading && !rates ? '…' : `${rates?.c2cFeePercent ?? '—'}%`}
+            </p>
           </div>
         </div>
       </section>
