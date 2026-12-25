@@ -57,6 +57,7 @@ const PAYMENT_KEYWORDS = [
   'debited',
   'upi',
   'utr',
+  'txn id',
   'ref',
   'transaction',
   'google pay',
@@ -74,6 +75,8 @@ async function computeFileSha256(file) {
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
 }
+
+const UTR_EXTRACT_REGEX = /(?:utr|txn\s*id|ref(?:erence)?(?:\s*no\.?)?)[:\s-]*(\d{12})/i;
 
 function preprocessImageForOcr(file) {
   return new Promise((resolve, reject) => {
@@ -96,26 +99,52 @@ function preprocessImageForOcr(file) {
           height = Math.round(height * scale);
         }
 
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, width, height);
+        // Pass 1: Full preprocessed canvas
+        const fullCanvas = document.createElement('canvas');
+        fullCanvas.width = width;
+        fullCanvas.height = height;
+        const fullCtx = fullCanvas.getContext('2d');
+        fullCtx.drawImage(img, 0, 0, width, height);
 
-        const imageData = ctx.getImageData(0, 0, width, height);
-        const data = imageData.data;
-        const contrast = 1.4;
-
-        for (let i = 0; i < data.length; i += 4) {
-          const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-          const boosted = Math.max(0, Math.min(255, (gray - 128) * contrast + 128));
-          data[i] = boosted;
-          data[i + 1] = boosted;
-          data[i + 2] = boosted;
+        const fullData = fullCtx.getImageData(0, 0, width, height);
+        const fPixels = fullData.data;
+        const contrast1 = 1.4;
+        for (let i = 0; i < fPixels.length; i += 4) {
+          const gray = 0.299 * fPixels[i] + 0.587 * fPixels[i + 1] + 0.114 * fPixels[i + 2];
+          const boosted = Math.max(0, Math.min(255, (gray - 128) * contrast1 + 128));
+          fPixels[i] = boosted;
+          fPixels[i + 1] = boosted;
+          fPixels[i + 2] = boosted;
         }
+        fullCtx.putImageData(fullData, 0, 0);
+        const fullDataUrl = fullCanvas.toDataURL('image/png');
 
-        ctx.putImageData(imageData, 0, 0);
-        resolve(canvas.toDataURL('image/png'));
+        // Pass 2: Cropped middle band (25%–70% height, trimmed 8% left/right) with stronger contrast
+        const cropX = Math.round(width * 0.08);
+        const cropY = Math.round(height * 0.25);
+        const cropW = Math.max(1, Math.round(width * 0.84));
+        const cropH = Math.max(1, Math.round(height * 0.45));
+
+        const midCanvas = document.createElement('canvas');
+        midCanvas.width = cropW;
+        midCanvas.height = cropH;
+        const midCtx = midCanvas.getContext('2d');
+        midCtx.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+
+        const midData = midCtx.getImageData(0, 0, cropW, cropH);
+        const mPixels = midData.data;
+        const contrast2 = 2.2;
+        for (let i = 0; i < mPixels.length; i += 4) {
+          const gray = 0.299 * mPixels[i] + 0.587 * mPixels[i + 1] + 0.114 * mPixels[i + 2];
+          const boosted = Math.max(0, Math.min(255, (gray - 128) * contrast2 + 128));
+          mPixels[i] = boosted;
+          mPixels[i + 1] = boosted;
+          mPixels[i + 2] = boosted;
+        }
+        midCtx.putImageData(midData, 0, 0);
+        const middleBandDataUrl = midCanvas.toDataURL('image/png');
+
+        resolve({ fullDataUrl, middleBandDataUrl });
       } finally {
         URL.revokeObjectURL(objectUrl);
       }
@@ -144,40 +173,72 @@ function textContainsAmount(text, amount) {
 }
 
 async function validateProofImageOcr(file, expectedAmount, actualAmount) {
-  const ocrDataUrl = await preprocessImageForOcr(file);
+  const { fullDataUrl, middleBandDataUrl } = await preprocessImageForOcr(file);
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('eng');
   try {
-    const {
-      data: { text = '' },
-    } = await worker.recognize(ocrDataUrl);
-    const trimmedText = String(text || '').trim();
-    const normalized = trimmedText.toLowerCase();
+    const pass1 = await worker.recognize(fullDataUrl);
+    const pass1Text = String(pass1?.data?.text || '').trim();
+
+    const hasAmountPass1 =
+      textContainsAmount(pass1Text, expectedAmount) ||
+      (Number.isFinite(Number(actualAmount)) &&
+        Number(actualAmount) !== expectedAmount &&
+        textContainsAmount(pass1Text, actualAmount));
+
+    let combinedText = pass1Text;
+
+    // Second fallback pass on cropped middle band if amount wasn't found in Pass 1
+    if (!hasAmountPass1) {
+      await worker.setParameters({ tessedit_pageseg_mode: '11' }); // PSM.SPARSE_TEXT
+      const pass2Sparse = await worker.recognize(middleBandDataUrl);
+      const pass2Text = String(pass2Sparse?.data?.text || '').trim();
+      combinedText = [pass1Text, pass2Text].filter(Boolean).join('\n---\n');
+
+      const hasAmountPass2 =
+        textContainsAmount(combinedText, expectedAmount) ||
+        (Number.isFinite(Number(actualAmount)) &&
+          Number(actualAmount) !== expectedAmount &&
+          textContainsAmount(combinedText, actualAmount));
+
+      if (!hasAmountPass2) {
+        await worker.setParameters({ tessedit_pageseg_mode: '6' }); // PSM.SINGLE_BLOCK
+        const pass2Block = await worker.recognize(middleBandDataUrl);
+        const pass2BlockText = String(pass2Block?.data?.text || '').trim();
+        combinedText = [pass1Text, pass2Text, pass2BlockText].filter(Boolean).join('\n---\n');
+      }
+    }
+
+    const normalized = combinedText.toLowerCase();
+    const utrMatch = UTR_EXTRACT_REGEX.exec(combinedText);
+    const extractedUtr = utrMatch ? utrMatch[1] : '';
 
     const hasKeyword = PAYMENT_KEYWORDS.some((kw) => normalized.includes(kw));
     if (!hasKeyword) {
       return {
         valid: false,
-        extractedText: trimmedText,
+        extractedText: combinedText,
+        extractedUtr,
         error: `Random/unrelated image — Screenshot does not look like a valid payment proof for ₹${expectedAmount}.`,
       };
     }
 
-    const hasExpected = textContainsAmount(trimmedText, expectedAmount);
+    const hasExpected = textContainsAmount(combinedText, expectedAmount);
     const hasActual =
       Number.isFinite(Number(actualAmount)) &&
       Number(actualAmount) !== expectedAmount &&
-      textContainsAmount(trimmedText, actualAmount);
+      textContainsAmount(combinedText, actualAmount);
 
     if (!hasExpected && !hasActual) {
       return {
         valid: false,
-        extractedText: trimmedText,
+        extractedText: combinedText,
+        extractedUtr,
         error: `Amount ₹${expectedAmount} not found in screenshot — Screenshot does not look like a valid payment proof for ₹${expectedAmount}.`,
       };
     }
 
-    return { valid: true, extractedText: trimmedText, error: '' };
+    return { valid: true, extractedText: combinedText, extractedUtr, error: '' };
   } finally {
     await worker.terminate();
   }
@@ -697,6 +758,9 @@ export default function Gullak() {
       setProofImageInput(compressedDataUrl);
       setProofHashInput(hash);
       setOcrExtractedText(ocrResult.extractedText || '');
+      if (ocrResult.extractedUtr) {
+        setProofNoteInput((prev) => (prev.trim() ? prev : `UTR ${ocrResult.extractedUtr}`));
+      }
       setOcrValid(ocrResult.valid);
       if (!ocrResult.valid) {
         setProofImageError(ocrResult.error);
