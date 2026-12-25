@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Share2,
   ShieldCheck,
+  UserX,
   X,
 } from 'lucide-react';
 
@@ -16,6 +17,7 @@ const NAV_ITEMS = [
   { to: '/exchange', label: 'Exchange', icon: ArrowLeftRight },
   { to: '/smm', label: 'SMM', icon: Share2 },
   { to: '/udhaar', label: 'Udhaar', icon: IndianRupee },
+  { to: '/blacklist', label: 'Blacklist', icon: UserX },
   { to: '/admin', label: 'Admin Console', icon: ShieldCheck },
 ];
 

@@ -153,6 +153,31 @@ export const api = {
       method: 'DELETE',
       headers: adminHeaders(adminKey),
     }),
+
+  getBlacklist: (adminKey) =>
+    request('/api/blacklist', {
+      headers: adminHeaders(adminKey),
+    }),
+
+  createBlacklist: (adminKey, payload) =>
+    request('/api/blacklist', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
+
+  updateBlacklist: (adminKey, id, payload) =>
+    request(`/api/blacklist/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
+
+  deleteBlacklist: (adminKey, id) =>
+    request(`/api/blacklist/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: adminHeaders(adminKey),
+    }),
 };
 
 export default api;
