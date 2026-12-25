@@ -1,0 +1,223 @@
+const express = require('express');
+const GullakState = require('../models/GullakState');
+const adminAuth = require('../middleware/adminAuth');
+
+const router = express.Router();
+
+// All Gullak routes are strictly private
+router.use(adminAuth);
+
+const DEFAULT_ROWS = 10;
+const DEFAULT_COLS = 7;
+const MAX_LOGS = 200;
+
+// 10x7 preset totaling exactly ₹20,000 (₹2,000 per row)
+// Counts: 10×500 (5000) + 15×400 (6000) + 15×300 (4500) + 15×200 (3000) + 15×100 (1500) = ₹20,000
+const ODD_ROW_PRESET = [500, 400, 300, 300, 200, 200, 100];
+const EVEN_ROW_PRESET = [500, 400, 400, 300, 200, 100, 100];
+
+function createDefaultCells() {
+  const cells = [];
+  for (let r = 0; r < DEFAULT_ROWS; r += 1) {
+    const rowAmounts = r % 2 === 0 ? ODD_ROW_PRESET : EVEN_ROW_PRESET;
+    for (let c = 0; c < DEFAULT_COLS; c += 1) {
+      cells.push({
+        row: r,
+        col: c,
+        amount: rowAmounts[c],
+        verified: false,
+        completedAt: null,
+      });
+    }
+  }
+  return cells;
+}
+
+function appendLog(state, { cellKey, amount, action }) {
+  const entry = {
+    cellKey,
+    amount: Number(amount) || 0,
+    action,
+    timestamp: new Date(),
+  };
+  state.logs = [entry, ...(state.logs || [])].slice(0, MAX_LOGS);
+}
+
+async function getOrSeedState() {
+  let state = await GullakState.findOne();
+  if (!state) {
+    state = await GullakState.create({
+      name: 'Default Gullak',
+      rows: DEFAULT_ROWS,
+      cols: DEFAULT_COLS,
+      cells: createDefaultCells(),
+      logs: [
+        {
+          cellKey: 'SYSTEM',
+          amount: 20000,
+          action: 'preset_seeded',
+          timestamp: new Date(),
+        },
+      ],
+      updatedAt: new Date(),
+    });
+  }
+  return state;
+}
+
+// GET /api/gullak (admin-only)
+router.get('/', async (req, res, next) => {
+  try {
+    const state = await getOrSeedState();
+    return res.json({ state: state.toObject() });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// PATCH /api/gullak/cell (admin-only)
+router.patch('/cell', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const row = Number(body.row);
+    const col = Number(body.col);
+
+    const state = await getOrSeedState();
+    const maxRows = state.rows || DEFAULT_ROWS;
+    const maxCols = state.cols || DEFAULT_COLS;
+
+    if (!Number.isInteger(row) || row < 0 || row >= maxRows) {
+      return res.status(400).json({ error: `row must be an integer between 0 and ${maxRows - 1}.` });
+    }
+    if (!Number.isInteger(col) || col < 0 || col >= maxCols) {
+      return res.status(400).json({ error: `col must be an integer between 0 and ${maxCols - 1}.` });
+    }
+
+    let cell = state.cells.find((item) => item.row === row && item.col === col);
+    if (!cell) {
+      state.cells.push({ row, col, amount: 0, verified: false, completedAt: null });
+      cell = state.cells[state.cells.length - 1];
+    }
+
+    const cellKey = `R${row + 1}C${col + 1}`;
+    let changed = false;
+
+    if (body.amount !== undefined) {
+      const nextAmount = Number(body.amount);
+      if (!Number.isFinite(nextAmount) || nextAmount < 0) {
+        return res.status(400).json({ error: 'amount must be a non-negative number.' });
+      }
+      const rounded = Math.round(nextAmount);
+      if (cell.amount !== rounded) {
+        cell.amount = rounded;
+        appendLog(state, { cellKey, amount: rounded, action: 'amount_updated' });
+        changed = true;
+      }
+    }
+
+    if (body.verified !== undefined) {
+      const nextVerified = Boolean(body.verified);
+      if (cell.verified !== nextVerified) {
+        cell.verified = nextVerified;
+        cell.completedAt = nextVerified ? new Date() : null;
+        appendLog(state, {
+          cellKey,
+          amount: cell.amount,
+          action: nextVerified ? 'verified' : 'unverified',
+        });
+        changed = true;
+      }
+    }
+
+    if (!changed && body.amount === undefined && body.verified === undefined) {
+      return res.status(400).json({ error: 'Provide verified or amount to update.' });
+    }
+
+    state.updatedAt = new Date();
+    await state.save();
+
+    return res.json({ state: state.toObject(), cell });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// POST /api/gullak/check-all (admin-only)
+router.post('/check-all', async (req, res, next) => {
+  try {
+    const state = await getOrSeedState();
+    const hasExplicit = req.body && req.body.verified !== undefined;
+    const allCurrentlyVerified =
+      state.cells.length > 0 && state.cells.every((cell) => cell.verified);
+    const targetVerified = hasExplicit ? Boolean(req.body.verified) : !allCurrentlyVerified;
+
+    const now = new Date();
+    let totalAmount = 0;
+
+    for (const cell of state.cells) {
+      cell.verified = targetVerified;
+      cell.completedAt = targetVerified ? now : null;
+      totalAmount += Number(cell.amount) || 0;
+    }
+
+    appendLog(state, {
+      cellKey: 'ALL',
+      amount: totalAmount,
+      action: targetVerified ? 'check_all' : 'uncheck_all',
+    });
+
+    state.updatedAt = now;
+    await state.save();
+    return res.json({ state: state.toObject() });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// POST /api/gullak/reset (admin-only)
+router.post('/reset', async (req, res, next) => {
+  try {
+    const state = await getOrSeedState();
+    state.rows = DEFAULT_ROWS;
+    state.cols = DEFAULT_COLS;
+    state.cells = createDefaultCells();
+
+    appendLog(state, {
+      cellKey: 'ALL',
+      amount: 20000,
+      action: 'reset_preset',
+    });
+
+    state.updatedAt = new Date();
+    await state.save();
+    return res.json({ state: state.toObject() });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// POST /api/gullak/clear (admin-only)
+router.post('/clear', async (req, res, next) => {
+  try {
+    const state = await getOrSeedState();
+    for (const cell of state.cells) {
+      cell.amount = 0;
+      cell.verified = false;
+      cell.completedAt = null;
+    }
+
+    appendLog(state, {
+      cellKey: 'ALL',
+      amount: 0,
+      action: 'clear_all',
+    });
+
+    state.updatedAt = new Date();
+    await state.save();
+    return res.json({ state: state.toObject() });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;

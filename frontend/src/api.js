@@ -178,6 +178,37 @@ export const api = {
       method: 'DELETE',
       headers: adminHeaders(adminKey),
     }),
+
+  getGullak: (adminKey) =>
+    request('/api/gullak', {
+      headers: adminHeaders(adminKey),
+    }),
+
+  updateGullakCell: (adminKey, payload) =>
+    request('/api/gullak/cell', {
+      method: 'PATCH',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
+
+  checkAllGullak: (adminKey, verified) =>
+    request('/api/gullak/check-all', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(verified === undefined ? {} : { verified }),
+    }),
+
+  resetGullak: (adminKey) =>
+    request('/api/gullak/reset', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+    }),
+
+  clearGullak: (adminKey) =>
+    request('/api/gullak/clear', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+    }),
 };
 
 export default api;

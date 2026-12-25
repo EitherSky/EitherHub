@@ -6,6 +6,7 @@ import Exchange from './pages/Exchange.jsx';
 import Smm from './pages/Smm.jsx';
 import Udhaar from './pages/Udhaar.jsx';
 import Blacklist from './pages/Blacklist.jsx';
+import Gullak from './pages/Gullak.jsx';
 import Admin from './pages/Admin.jsx';
 import { DataCacheProvider } from './context/DataCacheContext.jsx';
 import { api } from './api.js';
@@ -75,6 +76,7 @@ export default function App() {
           <Route path="/smm" element={<Smm />} />
           <Route path="/udhaar" element={<Udhaar />} />
           <Route path="/blacklist" element={<Blacklist />} />
+          <Route path="/gullak" element={<Gullak />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

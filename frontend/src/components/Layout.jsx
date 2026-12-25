@@ -5,6 +5,7 @@ import {
   Home,
   IndianRupee,
   Menu,
+  PiggyBank,
   RefreshCw,
   Share2,
   ShieldCheck,
@@ -18,6 +19,7 @@ const NAV_ITEMS = [
   { to: '/smm', label: 'SMM', icon: Share2 },
   { to: '/udhaar', label: 'Udhaar', icon: IndianRupee },
   { to: '/blacklist', label: 'Blacklist', icon: UserX },
+  { to: '/gullak', label: 'Gullak', icon: PiggyBank },
   { to: '/admin', label: 'Admin Console', icon: ShieldCheck },
 ];
 

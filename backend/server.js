@@ -9,6 +9,7 @@ const statsRoutes = require('./routes/stats');
 const smmRoutes = require('./routes/smm');
 const udhaarRoutes = require('./routes/udhaar');
 const blacklistRoutes = require('./routes/blacklist');
+const gullakRoutes = require('./routes/gullak');
 const adminAuth = require('./middleware/adminAuth');
 
 const app = express();
@@ -124,6 +125,7 @@ app.use('/api/stats', requireDatabase, statsRoutes);
 app.use('/api/smm', smmRoutes);
 app.use('/api/udhaar', requireDatabase, udhaarRoutes);
 app.use('/api/blacklist', requireDatabase, blacklistRoutes);
+app.use('/api/gullak', requireDatabase, gullakRoutes);
 
 // 404 handler for unknown routes
 app.use((req, res) => {
