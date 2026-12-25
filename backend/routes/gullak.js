@@ -26,6 +26,11 @@ function createDefaultCells() {
         row: r,
         col: c,
         amount: rowAmounts[c],
+        actualAmount: null,
+        proofNote: '',
+        proofImage: '',
+        status: 'pending',
+        mismatchDiff: 0,
         verified: false,
         completedAt: null,
       });
@@ -34,11 +39,18 @@ function createDefaultCells() {
   return cells;
 }
 
-function appendLog(state, { cellKey, amount, action }) {
+function appendLog(
+  state,
+  { cellKey, amount, actualAmount = null, mismatchDiff = 0, action, proofNote = '', proofImage = '' }
+) {
   const entry = {
     cellKey,
     amount: Number(amount) || 0,
+    actualAmount: actualAmount === null || actualAmount === undefined ? null : Number(actualAmount),
+    mismatchDiff: Number(mismatchDiff) || 0,
     action,
+    proofNote: String(proofNote || '').trim().slice(0, 500),
+    proofImage: String(proofImage || '').slice(0, 500000),
     timestamp: new Date(),
   };
   state.logs = [entry, ...(state.logs || [])].slice(0, MAX_LOGS);
@@ -73,15 +85,18 @@ function serializeState(doc) {
   const verifiedToday = cells.some(
     (cell) =>
       cell.verified &&
+      cell.status === 'verified' &&
       cell.completedAt &&
       getIstDateKey(new Date(cell.completedAt)) === todayKey
   );
+  const mismatchCount = cells.filter((cell) => cell.status === 'mismatch').length;
 
   return {
     ...obj,
     nagEnabled: obj.nagEnabled !== false,
     pausedToday: obj.nagPausedDate === todayKey,
     verifiedToday,
+    mismatchCount,
   };
 }
 
@@ -115,11 +130,22 @@ router.patch('/cell', async (req, res, next) => {
 
     let cell = state.cells.find((item) => item.row === row && item.col === col);
     if (!cell) {
-      state.cells.push({ row, col, amount: 0, verified: false, completedAt: null });
+      state.cells.push({
+        row,
+        col,
+        amount: 0,
+        actualAmount: null,
+        proofNote: '',
+        proofImage: '',
+        status: 'pending',
+        mismatchDiff: 0,
+        verified: false,
+        completedAt: null,
+      });
       cell = state.cells[state.cells.length - 1];
     }
 
-    const cellKey = `R${row + 1}C${col + 1}`;
+    const cellKey = `R${row + 1}:C${col + 1}`;
     let changed = false;
 
     if (body.amount !== undefined) {
@@ -130,23 +156,86 @@ router.patch('/cell', async (req, res, next) => {
       const rounded = Math.round(nextAmount);
       if (cell.amount !== rounded) {
         cell.amount = rounded;
+        if (cell.actualAmount !== null && cell.actualAmount !== undefined) {
+          const diff = Number(cell.actualAmount) - rounded;
+          cell.mismatchDiff = diff;
+          cell.verified = diff === 0;
+          cell.status = diff === 0 ? 'verified' : 'mismatch';
+          cell.completedAt = diff === 0 ? new Date() : null;
+        }
         appendLog(state, { cellKey, amount: rounded, action: 'amount_updated' });
         changed = true;
       }
     }
 
-    if (body.verified !== undefined) {
-      const nextVerified = Boolean(body.verified);
-      if (cell.verified !== nextVerified) {
-        cell.verified = nextVerified;
-        cell.completedAt = nextVerified ? new Date() : null;
+    if (body.verified === true) {
+      if (body.actualAmount === undefined || body.actualAmount === null || body.actualAmount === '') {
+        return res.status(400).json({ error: 'actualAmount is required to verify a cell.' });
+      }
+      const actualAmount = Number(body.actualAmount);
+      if (!Number.isFinite(actualAmount) || actualAmount < 0) {
+        return res.status(400).json({ error: 'actualAmount must be a non-negative number.' });
+      }
+
+      const proofNote = typeof body.proofNote === 'string' ? body.proofNote.trim().slice(0, 500) : '';
+      const proofImage = typeof body.proofImage === 'string' ? body.proofImage.trim().slice(0, 500000) : '';
+      if (!proofNote && !proofImage) {
+        return res
+          .status(400)
+          .json({ error: 'Provide a proof note (UTR / cash note) or upload a screenshot.' });
+      }
+
+      const expectedAmount = Number(cell.amount) || 0;
+      const roundedActual = Math.round(actualAmount);
+      const diff = roundedActual - expectedAmount;
+
+      cell.actualAmount = roundedActual;
+      cell.proofNote = proofNote;
+      cell.proofImage = proofImage;
+      cell.mismatchDiff = diff;
+
+      if (diff === 0) {
+        cell.verified = true;
+        cell.status = 'verified';
+        cell.completedAt = new Date();
         appendLog(state, {
           cellKey,
-          amount: cell.amount,
-          action: nextVerified ? 'verified' : 'unverified',
+          amount: expectedAmount,
+          actualAmount: roundedActual,
+          mismatchDiff: 0,
+          action: 'verified',
+          proofNote,
+          proofImage,
         });
-        changed = true;
+      } else {
+        cell.verified = false;
+        cell.status = 'mismatch';
+        cell.completedAt = null;
+        appendLog(state, {
+          cellKey,
+          amount: expectedAmount,
+          actualAmount: roundedActual,
+          mismatchDiff: diff,
+          action: 'mismatch',
+          proofNote,
+          proofImage,
+        });
       }
+      changed = true;
+    } else if (body.verified === false) {
+      cell.verified = false;
+      cell.status = 'pending';
+      cell.actualAmount = null;
+      cell.mismatchDiff = 0;
+      cell.proofNote = '';
+      cell.proofImage = '';
+      cell.completedAt = null;
+      appendLog(state, {
+        cellKey,
+        amount: cell.amount,
+        action: 'unverified',
+      });
+      changed = true;
     }
 
     if (!changed && body.amount === undefined && body.verified === undefined) {
@@ -176,6 +265,9 @@ router.post('/check-all', async (req, res, next) => {
 
     for (const cell of state.cells) {
       cell.verified = targetVerified;
+      cell.status = targetVerified ? 'verified' : 'pending';
+      cell.actualAmount = targetVerified ? Number(cell.amount) || 0 : null;
+      cell.mismatchDiff = 0;
       cell.completedAt = targetVerified ? now : null;
       totalAmount += Number(cell.amount) || 0;
     }
@@ -222,6 +314,11 @@ router.post('/clear', async (req, res, next) => {
     const state = await getOrSeedState();
     for (const cell of state.cells) {
       cell.amount = 0;
+      cell.actualAmount = null;
+      cell.proofNote = '';
+      cell.proofImage = '';
+      cell.status = 'pending';
+      cell.mismatchDiff = 0;
       cell.verified = false;
       cell.completedAt = null;
     }

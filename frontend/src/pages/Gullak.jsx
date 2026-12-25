@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   BellOff,
   Check,
@@ -11,6 +12,7 @@ import {
   Eraser,
   Grid3X3,
   History,
+  ImagePlus,
   KeyRound,
   LogOut,
   PauseCircle,
@@ -35,13 +37,24 @@ const MILESTONES = [
 function formatInr(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return '₹0';
-  return `₹${Math.round(num).toLocaleString('en-IN')}`;
+  const abs = Math.abs(Math.round(num));
+  return `${num < 0 ? '-' : ''}₹${abs.toLocaleString('en-IN')}`;
+}
+
+function formatMismatchBadge(diff) {
+  const num = Math.round(Number(diff) || 0);
+  if (num === 0) return '';
+  return num > 0
+    ? `+₹${num.toLocaleString('en-IN')}`
+    : `-₹${Math.abs(num).toLocaleString('en-IN')}`;
 }
 
 function formatActionLabel(action) {
   switch (action) {
     case 'verified':
       return 'Verified';
+    case 'mismatch':
+      return 'Mismatch';
     case 'unverified':
       return 'Unverified';
     case 'amount_updated':
@@ -69,11 +82,39 @@ function formatActionLabel(action) {
   }
 }
 
+function compressImageToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => {
+        const maxDim = 900;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const scale = maxDim / Math.max(width, height);
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.72));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 const MatrixCell = memo(function MatrixCell({
   cell,
   verifyMode,
   isEditing,
-  onToggleVerify,
+  onOpenProof,
   onStartEdit,
   onSaveAmount,
   onCancelEdit,
@@ -128,28 +169,31 @@ const MatrixCell = memo(function MatrixCell({
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commitAmount}
           onKeyDown={handleKeyDown}
-          aria-label={`Amount for R${cell.row + 1}C${cell.col + 1}`}
+          aria-label={`Amount for R${cell.row + 1}:C${cell.col + 1}`}
           className="tabular-nums-mono w-full bg-transparent text-center text-sm font-bold text-ink focus:outline-none"
         />
       </div>
     );
   }
 
+  const isMismatch = cell.status === 'mismatch';
+  const isVerified = cell.verified && cell.status !== 'mismatch';
+
   return (
     <button
       type="button"
-      onClick={() =>
-        verifyMode ? onToggleVerify(cell.row, cell.col, !cell.verified) : onStartEdit(cell.row, cell.col)
-      }
+      onClick={() => (verifyMode ? onOpenProof(cell) : onStartEdit(cell.row, cell.col))}
       title={
         verifyMode
-          ? `R${cell.row + 1}C${cell.col + 1}: Click to ${cell.verified ? 'unverify' : 'verify'}`
-          : `R${cell.row + 1}C${cell.col + 1}: Click to edit amount`
+          ? `R${cell.row + 1}:C${cell.col + 1}: Click to verify with payment proof`
+          : `R${cell.row + 1}:C${cell.col + 1}: Click to edit amount`
       }
       className={`group relative flex w-full items-center justify-between gap-1.5 rounded-lg border px-2.5 transition-colors ${
         large ? 'h-14 px-3.5' : 'h-10'
       } ${
-        cell.verified
+        isMismatch
+          ? 'border-danger/50 bg-danger/10 text-danger-light hover:border-danger'
+          : isVerified
           ? 'border-success/40 bg-success/10 text-success-light hover:border-success/60'
           : 'border-line bg-canvas text-ink hover:border-accent/50 hover:bg-elevated'
       }`}
@@ -157,15 +201,22 @@ const MatrixCell = memo(function MatrixCell({
       <span className={`tabular-nums-mono font-semibold ${large ? 'text-base' : 'text-xs sm:text-sm'}`}>
         {cell.amount > 0 ? `₹${cell.amount}` : '₹0'}
       </span>
-      <span
-        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-          cell.verified
-            ? 'border-success/50 bg-success/20 text-success-light'
-            : 'border-line bg-surface text-transparent group-hover:text-ink-muted/50'
-        }`}
-      >
-        <Check size={11} />
-      </span>
+
+      {isMismatch ? (
+        <span className="tabular-nums-mono rounded bg-danger/20 px-1 py-0.5 text-[10px] font-bold text-danger-light">
+          {formatMismatchBadge(cell.mismatchDiff)}
+        </span>
+      ) : (
+        <span
+          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+            isVerified
+              ? 'border-success/50 bg-success/20 text-success-light'
+              : 'border-line bg-surface text-transparent group-hover:text-ink-muted/50'
+          }`}
+        >
+          <Check size={11} />
+        </span>
+      )}
     </button>
   );
 });
@@ -195,9 +246,16 @@ export default function Gullak() {
   const [logsOpen, setLogsOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState(''); // '' | 'reset' | 'clear'
 
+  // Payment Proof Modal state
+  const [proofCell, setProofCell] = useState(null);
+  const [actualAmountInput, setActualAmountInput] = useState('');
+  const [proofNoteInput, setProofNoteInput] = useState('');
+  const [proofImageInput, setProofImageInput] = useState('');
+  const [proofImageError, setProofImageError] = useState('');
+
   function flashNotice(message) {
     setNotice(message);
-    setTimeout(() => setNotice((prev) => (prev === message ? '' : prev)), 2500);
+    setTimeout(() => setNotice((prev) => (prev === message ? '' : prev)), 2800);
   }
 
   const handleLogout = useCallback((message = '') => {
@@ -308,6 +366,11 @@ export default function Gullak() {
         row: r,
         col: c,
         amount: 0,
+        actualAmount: null,
+        proofNote: '',
+        proofImage: '',
+        status: 'pending',
+        mismatchDiff: 0,
         verified: false,
         completedAt: null,
       }))
@@ -327,6 +390,14 @@ export default function Gullak() {
             row: cell.row,
             col: cell.col,
             amount: Number(cell.amount) || 0,
+            actualAmount:
+              cell.actualAmount === null || cell.actualAmount === undefined
+                ? null
+                : Number(cell.actualAmount),
+            proofNote: cell.proofNote || '',
+            proofImage: cell.proofImage || '',
+            status: cell.status || (cell.verified ? 'verified' : 'pending'),
+            mismatchDiff: Number(cell.mismatchDiff) || 0,
             verified: Boolean(cell.verified),
             completedAt: cell.completedAt || null,
           };
@@ -341,11 +412,13 @@ export default function Gullak() {
     let grandTotal = 0;
     let filledCells = 0;
     let verifiedCells = 0;
+    let mismatchCells = 0;
     let verifiedAmount = 0;
     const denomCounts = { 500: 0, 400: 0, 300: 0, 200: 0, 100: 0 };
     const rowSums = Array(rowsCount).fill(0);
     const rowVerifiedCounts = Array(rowsCount).fill(0);
     const colSums = Array(colsCount).fill(0);
+    let nextCell = null;
 
     for (let r = 0; r < rowsCount; r += 1) {
       for (let c = 0; c < colsCount; c += 1) {
@@ -355,10 +428,15 @@ export default function Gullak() {
         rowSums[r] += amt;
         colSums[c] += amt;
         if (amt > 0) filledCells += 1;
-        if (cell.verified) {
+        if (cell.status === 'mismatch') {
+          mismatchCells += 1;
+        }
+        if (cell.verified && cell.status !== 'mismatch') {
           verifiedCells += 1;
           verifiedAmount += amt;
           rowVerifiedCounts[r] += 1;
+        } else if (!nextCell && (cell.status === 'mismatch' || amt > 0)) {
+          nextCell = cell;
         }
         if (denomCounts[amt] !== undefined) {
           denomCounts[amt] += 1;
@@ -375,6 +453,7 @@ export default function Gullak() {
       grandTotal,
       filledCells,
       verifiedCells,
+      mismatchCells,
       verifiedAmount,
       remainingAmount,
       progressPercent,
@@ -382,44 +461,91 @@ export default function Gullak() {
       rowSums,
       rowVerifiedCounts,
       colSums,
+      nextCell,
     };
   }, [matrix, rowsCount, colsCount]);
 
-  const handleToggleVerify = useCallback(
-    async (row, col, nextVerified) => {
-      setSaving(true);
-      setError('');
-      // Optimistic update
-      setGullak((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          cells: prev.cells.map((c) =>
-            c.row === row && c.col === col
-              ? { ...c, verified: nextVerified, completedAt: nextVerified ? new Date().toISOString() : null }
-              : c
-          ),
-        };
-      });
+  const openProofModal = useCallback((cell) => {
+    setProofCell(cell);
+    setActualAmountInput(
+      cell.actualAmount !== null && cell.actualAmount !== undefined
+        ? String(cell.actualAmount)
+        : String(cell.amount ?? 0)
+    );
+    setProofNoteInput(cell.proofNote || '');
+    setProofImageInput(cell.proofImage || '');
+    setProofImageError('');
+  }, []);
 
-      try {
-        const data = await api.updateGullakCell(adminKeyRef.current, {
-          row,
-          col,
-          verified: nextVerified,
-        });
-        if (data?.state) setGullak(data.state);
-      } catch (err) {
-        if (!handleUnauthorized(err)) {
-          setError(err.message);
-          loadGullak();
-        }
-      } finally {
-        setSaving(false);
+  async function handleProofImageChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setProofImageError('');
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      setProofImageInput(dataUrl);
+    } catch (err) {
+      setProofImageError(err.message);
+    }
+  }
+
+  async function handleSubmitProof(e) {
+    e.preventDefault();
+    if (!proofCell) return;
+
+    const actualNum = Number(actualAmountInput);
+    if (actualAmountInput === '' || !Number.isFinite(actualNum) || actualNum < 0) return;
+    if (!proofNoteInput.trim() && !proofImageInput) return;
+
+    setSaving(true);
+    setError('');
+    try {
+      const data = await api.updateGullakCell(adminKeyRef.current, {
+        row: proofCell.row,
+        col: proofCell.col,
+        verified: true,
+        actualAmount: Math.round(actualNum),
+        proofNote: proofNoteInput.trim(),
+        proofImage: proofImageInput,
+      });
+      if (data?.state) setGullak(data.state);
+
+      const savedCell = data?.cell;
+      const cellKey = `R${proofCell.row + 1}:C${proofCell.col + 1}`;
+      if (savedCell?.status === 'mismatch') {
+        flashNotice(
+          `Mismatch flagged on ${cellKey} (${formatMismatchBadge(savedCell.mismatchDiff)}).`
+        );
+      } else {
+        flashNotice(`Verified ${cellKey} (${formatInr(proofCell.amount)}).`);
       }
-    },
-    [handleUnauthorized, loadGullak]
-  );
+      setProofCell(null);
+    } catch (err) {
+      if (!handleUnauthorized(err)) setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleResetCellToPending() {
+    if (!proofCell) return;
+    setSaving(true);
+    setError('');
+    try {
+      const data = await api.updateGullakCell(adminKeyRef.current, {
+        row: proofCell.row,
+        col: proofCell.col,
+        verified: false,
+      });
+      if (data?.state) setGullak(data.state);
+      flashNotice(`Reset R${proofCell.row + 1}:C${proofCell.col + 1} to pending.`);
+      setProofCell(null);
+    } catch (err) {
+      if (!handleUnauthorized(err)) setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   const handleSaveAmount = useCallback(
     async (row, col, nextAmount) => {
@@ -443,7 +569,7 @@ export default function Gullak() {
           amount: nextAmount,
         });
         if (data?.state) setGullak(data.state);
-        flashNotice(`R${row + 1}C${col + 1} updated to ${formatInr(nextAmount)}.`);
+        flashNotice(`R${row + 1}:C${col + 1} updated to ${formatInr(nextAmount)}.`);
       } catch (err) {
         if (!handleUnauthorized(err)) {
           setError(err.message);
@@ -537,7 +663,12 @@ export default function Gullak() {
     const lines = [headers.join(',')];
 
     for (let r = 0; r < rowsCount; r += 1) {
-      const cells = matrix[r].map((cell) => `${cell.amount}${cell.verified ? ' (✓)' : ''}`);
+      const cells = matrix[r].map((cell) => {
+        if (cell.status === 'mismatch') {
+          return `${cell.amount} (MISMATCH ${formatMismatchBadge(cell.mismatchDiff)})`;
+        }
+        return `${cell.amount}${cell.verified ? ' (✓)' : ''}`;
+      });
       lines.push(
         [`R${r + 1}`, ...cells, stats.rowSums[r], `${stats.rowVerifiedCounts[r]}/${colsCount}`].join(
           ','
@@ -615,6 +746,17 @@ export default function Gullak() {
     );
   }
 
+  const proofCanSubmit =
+    actualAmountInput !== '' &&
+    Number.isFinite(Number(actualAmountInput)) &&
+    Number(actualAmountInput) >= 0 &&
+    Boolean(proofNoteInput.trim() || proofImageInput);
+
+  const proofDiff =
+    proofCell && actualAmountInput !== '' && Number.isFinite(Number(actualAmountInput))
+      ? Math.round(Number(actualAmountInput)) - (Number(proofCell.amount) || 0)
+      : 0;
+
   return (
     <div className="space-y-5">
       {/* Header + Toolbar */}
@@ -624,7 +766,7 @@ export default function Gullak() {
             Digital Gullak
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            10×7 cash matrix with instant MongoDB auto-save and verification logs.
+            10×7 cash matrix with payment proof verification and mismatch alerts.
           </p>
         </div>
 
@@ -807,6 +949,12 @@ export default function Gullak() {
               <strong className="tabular-nums-mono text-ink">
                 {formatInr(stats.verifiedAmount)}
               </strong>
+              {stats.mismatchCells > 0 && (
+                <span className="ml-2 inline-flex items-center gap-1 text-danger-light">
+                  <AlertTriangle size={12} />
+                  <span>{stats.mismatchCells} mismatch</span>
+                </span>
+              )}
             </span>
             <span className="tabular-nums-mono font-semibold text-ink">
               {stats.progressPercent}%
@@ -861,6 +1009,37 @@ export default function Gullak() {
             </div>
           );
         })()}
+
+        {/* Today's Next Cell + Mark Done */}
+        {stats.nextCell && (
+          <div className="surface-subtle flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold uppercase tracking-wider text-ink-muted">
+                {stats.nextCell.status === 'mismatch' ? 'Resolve Mismatch:' : "Today's Next Cell:"}
+              </span>
+              <span className="tabular-nums-mono rounded border border-line bg-surface px-2 py-0.5 font-bold text-ink">
+                R{stats.nextCell.row + 1}:C{stats.nextCell.col + 1}
+              </span>
+              <span className="tabular-nums-mono font-bold text-ink">
+                {formatInr(stats.nextCell.amount)}
+              </span>
+              {stats.nextCell.status === 'mismatch' && (
+                <span className="tabular-nums-mono rounded border border-danger/40 bg-danger/10 px-2 py-0.5 font-semibold text-danger-light">
+                  {formatMismatchBadge(stats.nextCell.mismatchDiff)}
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => openProofModal(stats.nextCell)}
+              className="btn-primary px-3.5 py-1.5 text-xs"
+            >
+              <Check size={14} />
+              <span>Mark Done</span>
+            </button>
+          </div>
+        )}
 
         {/* Value Breakdown Pills + Bulk Actions */}
         <div className="flex flex-col gap-3 border-t border-line pt-3.5 sm:flex-row sm:items-center sm:justify-between">
@@ -961,7 +1140,7 @@ export default function Gullak() {
         <section className="surface-panel overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
             <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-              10×7 Matrix {verifyMode ? '· Tap cell to verify' : '· Tap cell to edit amount'}
+              10×7 Matrix {verifyMode ? '· Tap cell to verify with proof' : '· Tap cell to edit amount'}
             </span>
             {saving && <span className="text-xs text-ink-muted">Saving…</span>}
           </div>
@@ -997,7 +1176,7 @@ export default function Gullak() {
                             isEditing={
                               editingCell?.row === cell.row && editingCell?.col === cell.col
                             }
-                            onToggleVerify={handleToggleVerify}
+                            onOpenProof={openProofModal}
                             onStartEdit={(row, col) => setEditingCell({ row, col })}
                             onSaveAmount={handleSaveAmount}
                             onCancelEdit={() => setEditingCell(null)}
@@ -1103,7 +1282,7 @@ export default function Gullak() {
             <div>
               <span className="text-sm font-bold text-ink">Row R{activeRow + 1}</span>
               <span className="ml-2 text-xs text-ink-muted">
-                {verifyMode ? 'Tap cell to verify' : 'Tap cell to edit amount'}
+                {verifyMode ? 'Tap cell to verify with proof' : 'Tap cell to edit amount'}
               </span>
             </div>
             <div className="flex items-center gap-3">
@@ -1136,7 +1315,7 @@ export default function Gullak() {
                   verifyMode={verifyMode}
                   large
                   isEditing={editingCell?.row === cell.row && editingCell?.col === cell.col}
-                  onToggleVerify={handleToggleVerify}
+                  onOpenProof={openProofModal}
                   onStartEdit={(row, col) => setEditingCell({ row, col })}
                   onSaveAmount={handleSaveAmount}
                   onCancelEdit={() => setEditingCell(null)}
@@ -1147,6 +1326,166 @@ export default function Gullak() {
         </section>
       )}
 
+      {/* Payment Proof Modal */}
+      {proofCell && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setProofCell(null)}
+        >
+          <form
+            onSubmit={handleSubmitProof}
+            onClick={(e) => e.stopPropagation()}
+            className="surface-panel w-full max-w-md space-y-4 p-5 sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-line pb-3">
+              <div>
+                <h2 className="text-base font-bold text-ink">
+                  Payment Proof — R{proofCell.row + 1}:C{proofCell.col + 1}
+                </h2>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Expected Amount:{' '}
+                  <strong className="tabular-nums-mono text-ink">
+                    {formatInr(proofCell.amount)}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProofCell(null)}
+                aria-label="Close payment proof modal"
+                className="rounded-lg border border-line bg-canvas p-1.5 text-ink-muted hover:bg-elevated hover:text-ink"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="gullak-actual-amount"
+                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+              >
+                Actual Amount Paid (₹) *
+              </label>
+              <input
+                id="gullak-actual-amount"
+                type="number"
+                min={0}
+                required
+                value={actualAmountInput}
+                onChange={(e) => setActualAmountInput(e.target.value)}
+                placeholder={String(proofCell.amount ?? 0)}
+                className="field-input tabular-nums-mono text-base font-bold"
+              />
+              {actualAmountInput !== '' && Number.isFinite(Number(actualAmountInput)) && (
+                <p
+                  className={`mt-1 text-xs ${
+                    proofDiff === 0 ? 'text-success-light' : 'text-danger-light'
+                  }`}
+                >
+                  {proofDiff === 0
+                    ? 'Exact match ✓'
+                    : `Mismatch: ${
+                        proofDiff < 0
+                          ? `Short ${formatInr(Math.abs(proofDiff))}`
+                          : `Extra ${formatInr(proofDiff)}`
+                      }`}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="gullak-proof-note"
+                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+              >
+                Proof Note / UTR / Cash Note
+              </label>
+              <input
+                id="gullak-proof-note"
+                type="text"
+                maxLength={500}
+                value={proofNoteInput}
+                onChange={(e) => setProofNoteInput(e.target.value)}
+                placeholder="e.g. UTR 432189012345 or Cash in box"
+                className="field-input text-sm"
+              />
+            </div>
+
+            <div>
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Screenshot Upload (optional if note provided)
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="btn-secondary cursor-pointer px-3 py-2 text-xs">
+                  <ImagePlus size={14} />
+                  <span>{proofImageInput ? 'Replace Image' : 'Upload Screenshot'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleProofImageChange}
+                    className="hidden"
+                  />
+                </label>
+                {proofImageInput && (
+                  <button
+                    type="button"
+                    onClick={() => setProofImageInput('')}
+                    className="btn-danger px-2.5 py-2 text-xs"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              {proofImageError && (
+                <p className="mt-1 text-xs text-danger-light">{proofImageError}</p>
+              )}
+              {proofImageInput && (
+                <img
+                  src={proofImageInput}
+                  alt="Payment proof preview"
+                  className="mt-2 max-h-36 w-full rounded-lg border border-line bg-canvas object-contain"
+                />
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+              {(proofCell.verified || proofCell.status === 'mismatch') ? (
+                <button
+                  type="button"
+                  onClick={handleResetCellToPending}
+                  disabled={saving}
+                  className="btn-secondary px-3 py-2 text-xs text-ink-muted"
+                >
+                  Reset Pending
+                </button>
+              ) : (
+                <span className="text-[11px] text-ink-muted">
+                  Amount + note or screenshot required
+                </span>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setProofCell(null)}
+                  disabled={saving}
+                  className="btn-secondary px-3.5 py-2 text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || !proofCanSubmit}
+                  className="btn-primary px-4 py-2 text-xs"
+                >
+                  {saving ? 'Saving…' : 'Submit & Verify'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Completion / Verification Logs Modal */}
       {logsOpen && (
         <div
@@ -1154,7 +1493,7 @@ export default function Gullak() {
           onClick={() => setLogsOpen(false)}
         >
           <div
-            className="surface-panel flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden"
+            className="surface-panel flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
@@ -1176,28 +1515,66 @@ export default function Gullak() {
               {!gullak?.logs || gullak.logs.length === 0 ? (
                 <p className="py-8 text-center text-sm text-ink-muted">No logs recorded yet.</p>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   {gullak.logs.map((log, idx) => (
                     <div
                       key={`${log.timestamp}-${idx}`}
-                      className="surface-subtle flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                      className="surface-subtle space-y-2 px-3.5 py-2.5 text-xs"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="tabular-nums-mono font-bold text-ink">
                             {log.cellKey}
                           </span>
-                          <span className="rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-ink">
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${
+                              log.action === 'mismatch'
+                                ? 'border-danger/40 bg-danger/10 text-danger-light'
+                                : log.action === 'verified'
+                                ? 'border-success/35 bg-success/10 text-success-light'
+                                : 'border-line bg-surface text-ink'
+                            }`}
+                          >
                             {formatActionLabel(log.action)}
                           </span>
-                          <span className="tabular-nums-mono font-semibold text-success-light">
+                          <span className="tabular-nums-mono font-semibold text-ink">
                             {formatInr(log.amount)}
                           </span>
+                          {log.actualAmount !== null &&
+                            log.actualAmount !== undefined &&
+                            log.actualAmount !== log.amount && (
+                              <span className="tabular-nums-mono text-danger-light">
+                                (Paid {formatInr(log.actualAmount)} ·{' '}
+                                {formatMismatchBadge(log.mismatchDiff)})
+                              </span>
+                            )}
                         </div>
+                        <span className="shrink-0 text-[11px] text-ink-muted">
+                          {log.timestamp ? new Date(log.timestamp).toLocaleString('en-IN') : '—'}
+                        </span>
                       </div>
-                      <span className="shrink-0 text-[11px] text-ink-muted">
-                        {log.timestamp ? new Date(log.timestamp).toLocaleString('en-IN') : '—'}
-                      </span>
+
+                      {log.proofNote && (
+                        <p className="text-[11px] text-ink-muted">
+                          Proof: <span className="text-ink">{log.proofNote}</span>
+                        </p>
+                      )}
+
+                      {log.proofImage && (
+                        <a
+                          href={log.proofImage}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block"
+                          title="Open proof screenshot"
+                        >
+                          <img
+                            src={log.proofImage}
+                            alt={`Proof for ${log.cellKey}`}
+                            className="max-h-28 rounded border border-line bg-canvas object-contain"
+                          />
+                        </a>
+                      )}
                     </div>
                   ))}
                 </div>

@@ -37,29 +37,49 @@ async function runGullakNagCheck() {
 
   const cells = Array.isArray(state.cells) ? state.cells : [];
 
-  // Stop immediately if any cell has been verified today (IST)
+  const mismatchCell = cells.find((cell) => cell.status === 'mismatch');
   const verifiedToday = cells.some(
-    (cell) => cell.verified && cell.completedAt && getIstDateKey(new Date(cell.completedAt)) === dateKey
+    (cell) =>
+      cell.verified &&
+      cell.status === 'verified' &&
+      cell.completedAt &&
+      getIstDateKey(new Date(cell.completedAt)) === dateKey
   );
-  if (verifiedToday) return;
 
-  const pendingCell =
-    cells.find((cell) => !cell.verified && Number(cell.amount) > 0) ||
-    cells.find((cell) => !cell.verified);
-  if (!pendingCell) return;
+  // Stop pinging only when there are NO mismatches AND today has a verified cell
+  if (!mismatchCell && verifiedToday) return;
 
-  const cellKey = `R${pendingCell.row + 1}C${pendingCell.col + 1}`;
-  const pendingAmount = Number(pendingCell.amount) || 0;
+  let content = '';
+  if (mismatchCell) {
+    const key = `R${mismatchCell.row + 1}:C${mismatchCell.col + 1}`;
+    const expected = Number(mismatchCell.amount) || 0;
+    const paid = Number(mismatchCell.actualAmount) || 0;
+    const diff = paid - expected;
+    const diffText =
+      diff < 0
+        ? `Short ₹${Math.abs(diff).toLocaleString('en-IN')}`
+        : `Extra ₹${diff.toLocaleString('en-IN')}`;
+    content = `⚠️ **Gullak Mismatch Alert** — Mismatch on **${key}** — Expected ₹${expected.toLocaleString(
+      'en-IN'
+    )}, Paid ₹${paid.toLocaleString('en-IN')} (**${diffText}**)\nResolve now: ${GULLAK_URL}`;
+  } else {
+    const pendingCell =
+      cells.find((cell) => !cell.verified && Number(cell.amount) > 0) ||
+      cells.find((cell) => !cell.verified);
+    if (!pendingCell) return;
 
-  const payload = {
-    content: `🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **${cellKey}** (**₹${pendingAmount.toLocaleString('en-IN')}**)\nVerify now: ${GULLAK_URL}`,
-  };
+    const cellKey = `R${pendingCell.row + 1}:C${pendingCell.col + 1}`;
+    const pendingAmount = Number(pendingCell.amount) || 0;
+    content = `🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **${cellKey}** (**₹${pendingAmount.toLocaleString(
+      'en-IN'
+    )}**)\nVerify now: ${GULLAK_URL}`;
+  }
 
   try {
     const res = await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ content }),
     });
 
     if (!res.ok) {

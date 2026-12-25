@@ -5,6 +5,15 @@ const gullakCellSchema = new mongoose.Schema(
     row: { type: Number, required: true, min: 0 },
     col: { type: Number, required: true, min: 0 },
     amount: { type: Number, default: 0, min: 0 },
+    actualAmount: { type: Number, default: null },
+    proofNote: { type: String, default: '', trim: true, maxlength: 500 },
+    proofImage: { type: String, default: '', maxlength: 500000 },
+    status: {
+      type: String,
+      enum: ['pending', 'verified', 'mismatch'],
+      default: 'pending',
+    },
+    mismatchDiff: { type: Number, default: 0 },
     verified: { type: Boolean, default: false },
     completedAt: { type: Date, default: null },
   },
@@ -15,7 +24,11 @@ const gullakLogSchema = new mongoose.Schema(
   {
     cellKey: { type: String, required: true, trim: true, maxlength: 32 },
     amount: { type: Number, default: 0 },
+    actualAmount: { type: Number, default: null },
+    mismatchDiff: { type: Number, default: 0 },
     action: { type: String, required: true, trim: true, maxlength: 40 },
+    proofNote: { type: String, default: '', trim: true, maxlength: 500 },
+    proofImage: { type: String, default: '', maxlength: 500000 },
     timestamp: { type: Date, default: Date.now },
   },
   { _id: false }
