@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, X, Zap } from 'lucide-react';
 import { api } from '../api.js';
 import { useDataCache } from '../context/DataCacheContext.jsx';
@@ -15,6 +15,7 @@ const DEFAULT_FEATURED_RATES = [
 ];
 
 const SMM_QUICK_REGEX = /^([^\d+-]+?)(?:\s*[:=]\s*|\s+)([+-]?\s*(?:\d|\.\d)[0-9+\-.\s]*)$/;
+const QUANTITY_ONLY_REGEX = /^[+-]?\s*(?:\d|\.\d)[0-9+\-.\s]*$/;
 
 function formatRate(value) {
   const num = Number(value);
@@ -40,6 +41,10 @@ function normalizeToken(text) {
     .replace(/\b(instagram|insta|ig)\b/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
+}
+
+function getServiceToken(item) {
+  return normalizeToken(item?.key) || normalizeToken(item?.label) || String(item?.key || '');
 }
 
 function stripPlural(word) {
@@ -88,70 +93,74 @@ function matchFeaturedService(keyword, rates) {
   );
 }
 
-function parseSmmQuickPaste(raw, rates) {
+function parseSmmQuickPaste(raw, rates, currentService) {
   const trimmed = String(raw ?? '').trim();
   if (!trimmed) return null;
 
   const match = SMM_QUICK_REGEX.exec(trimmed);
-  if (!match) {
-    return {
-      valid: false,
-      partial: false,
-      service: null,
-      quantity: null,
-      cost: null,
-      error: 'Use format: followers 1500 or views 5000+5000',
-    };
-  }
+  if (match) {
+    const keyword = match[1].trim();
+    const expr = match[2].trim();
+    const service = matchFeaturedService(keyword, rates);
 
-  const keyword = match[1].trim();
-  const expr = match[2].trim();
-  const service = matchFeaturedService(keyword, rates);
+    if (!service) {
+      return {
+        valid: false,
+        partial: false,
+        service: null,
+        expr,
+        error: `No matching service found for "${keyword}".`,
+      };
+    }
 
-  if (!service) {
-    return {
-      valid: false,
-      partial: false,
-      service: null,
-      quantity: null,
-      cost: null,
-      error: `No matching service found for "${keyword}".`,
-    };
-  }
+    const parsed = evaluateExpression(expr);
+    if (!parsed.valid && !parsed.partial) {
+      return {
+        valid: false,
+        partial: false,
+        service,
+        expr,
+        error: parsed.error,
+      };
+    }
 
-  const parsed = evaluateExpression(expr);
-  if (!parsed.valid && !parsed.partial) {
     return {
-      valid: false,
-      partial: false,
-      service,
-      quantity: null,
-      cost: null,
-      error: parsed.error,
-    };
-  }
-
-  if (parsed.total !== null && parsed.total <= 0) {
-    return {
-      valid: false,
+      valid: parsed.valid,
       partial: parsed.partial,
       service,
-      quantity: parsed.total,
-      cost: null,
-      error: parsed.partial ? parsed.error : 'Quantity must be greater than 0.',
+      expr,
+      error: parsed.partial ? parsed.error : '',
     };
   }
 
-  const qty = parsed.total;
-  const cost = qty !== null ? (qty / 1000) * Number(service.rate) : null;
+  if (QUANTITY_ONLY_REGEX.test(trimmed)) {
+    const parsed = evaluateExpression(trimmed);
+    return {
+      valid: parsed.valid,
+      partial: parsed.partial,
+      service: currentService || rates[0] || null,
+      expr: trimmed,
+      error: parsed.valid || parsed.partial ? '' : parsed.error,
+    };
+  }
+
+  const serviceOnly = matchFeaturedService(trimmed, rates);
+  if (serviceOnly) {
+    return {
+      valid: true,
+      partial: false,
+      service: serviceOnly,
+      expr: null,
+      error: '',
+    };
+  }
 
   return {
-    valid: parsed.valid,
-    partial: parsed.partial,
-    service,
-    quantity: qty,
-    cost,
-    error: parsed.error,
+    valid: false,
+    partial: false,
+    service: null,
+    expr: null,
+    error: 'Use format: followers 1500, views 5000+5000, or 1500',
   };
 }
 
@@ -183,6 +192,10 @@ export default function Smm() {
   const [loading, setLoading] = useState(() => !cache.getSmmFeaturedRates());
   const [error, setError] = useState('');
   const [quickPaste, setQuickPaste] = useState('');
+  const [selectedKey, setSelectedKey] = useState(() => initialRates[0]?.key || 'followers');
+  const [quantityExpr, setQuantityExpr] = useState('1000');
+
+  const quantityInputRef = useRef(null);
 
   const loadFeaturedRates = useCallback(
     async (force = false) => {
@@ -218,15 +231,100 @@ export default function Smm() {
     loadFeaturedRates(false);
   }, [loadFeaturedRates]);
 
-  const parsed = useMemo(
-    () => parseSmmQuickPaste(quickPaste, rates),
-    [quickPaste, rates]
+  const selectedService = useMemo(
+    () => rates.find((item) => item.key === selectedKey) || rates[0] || null,
+    [rates, selectedKey]
   );
 
-  const handleSelectRate = useCallback((item) => {
-    const token = normalizeToken(item.key) || normalizeToken(item.label) || item.key;
-    setQuickPaste(`${token} 1000`);
-  }, []);
+  const quickParsed = useMemo(
+    () => parseSmmQuickPaste(quickPaste, rates, selectedService),
+    [quickPaste, rates, selectedService]
+  );
+
+  const quantityEval = useMemo(() => {
+    const trimmed = String(quantityExpr ?? '').trim();
+    if (!trimmed) {
+      return { valid: false, partial: false, quantity: null, error: 'Enter a quantity.' };
+    }
+    const parsed = evaluateExpression(trimmed);
+    if (!parsed.valid && !parsed.partial) {
+      return { valid: false, partial: false, quantity: null, error: parsed.error };
+    }
+    if (parsed.total !== null && parsed.total <= 0) {
+      return {
+        valid: false,
+        partial: parsed.partial,
+        quantity: parsed.total,
+        error: parsed.partial ? parsed.error : 'Quantity must be greater than 0.',
+      };
+    }
+    return {
+      valid: parsed.valid,
+      partial: parsed.partial,
+      quantity: parsed.total,
+      error: parsed.partial ? parsed.error : '',
+    };
+  }, [quantityExpr]);
+
+  const estimatedCost = useMemo(() => {
+    if (!selectedService || quantityEval.quantity === null || quantityEval.quantity <= 0) {
+      return null;
+    }
+    return (quantityEval.quantity / 1000) * Number(selectedService.rate);
+  }, [selectedService, quantityEval.quantity]);
+
+  const handleQuickPasteChange = useCallback(
+    (value) => {
+      setQuickPaste(value);
+      const nextParsed = parseSmmQuickPaste(value, rates, selectedService);
+      if (!nextParsed) return;
+
+      if (nextParsed.service) {
+        setSelectedKey(nextParsed.service.key);
+      }
+      if (nextParsed.expr !== null) {
+        setQuantityExpr(nextParsed.expr);
+      }
+    },
+    [rates, selectedService]
+  );
+
+  const handleServiceChange = useCallback(
+    (nextKey) => {
+      setSelectedKey(nextKey);
+      const nextService = rates.find((item) => item.key === nextKey);
+      if (!nextService) return;
+      const token = getServiceToken(nextService);
+      const qtyPart = String(quantityExpr ?? '').trim() || '1000';
+      setQuickPaste(`${token} ${qtyPart}`);
+    },
+    [rates, quantityExpr]
+  );
+
+  const handleQuantityChange = useCallback(
+    (value) => {
+      setQuantityExpr(value);
+      if (!selectedService) return;
+      const token = getServiceToken(selectedService);
+      const trimmed = value.trim();
+      setQuickPaste(trimmed ? `${token} ${trimmed}` : token);
+    },
+    [selectedService]
+  );
+
+  const handleSelectRate = useCallback(
+    (item) => {
+      setSelectedKey(item.key);
+      const effectiveQty = String(quantityExpr ?? '').trim() || '1000';
+      if (!String(quantityExpr ?? '').trim()) {
+        setQuantityExpr('1000');
+      }
+      const token = getServiceToken(item);
+      setQuickPaste(`${token} ${effectiveQty}`);
+      quantityInputRef.current?.focus();
+    },
+    [quantityExpr]
+  );
 
   return (
     <div className="space-y-6">
@@ -237,7 +335,7 @@ export default function Smm() {
             SMM Rates
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Paste a service and quantity for an instant INR cost estimate.
+            Use Quick Paste or the calculator below for an instant INR cost estimate.
           </p>
         </div>
 
@@ -258,87 +356,133 @@ export default function Smm() {
         </div>
       )}
 
-      {/* Quick Paste + Instant Estimated Cost */}
-      <section className="surface-panel p-5 sm:p-6" aria-label="Quick paste SMM calculator">
-        <div className="grid gap-4 md:grid-cols-[1fr_220px] md:items-stretch">
-          <div className="flex flex-col justify-center">
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <label
-                htmlFor="smm-quick-paste"
-                className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted"
+      {/* Quick Paste + Synced SMM Cost Calculator */}
+      <section className="surface-panel space-y-5 p-5 sm:p-6" aria-label="SMM cost calculator">
+        {/* Quick Paste Row */}
+        <div>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <label
+              htmlFor="smm-quick-paste"
+              className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted"
+            >
+              <Zap size={13} className="text-ink" />
+              <span>Quick Paste</span>
+            </label>
+            <span className="text-[11px] text-ink-muted">
+              followers 1500 · views 5000+5000 · 2500
+            </span>
+          </div>
+
+          <div className="relative">
+            <input
+              id="smm-quick-paste"
+              type="text"
+              value={quickPaste}
+              onChange={(e) => handleQuickPasteChange(e.target.value)}
+              placeholder="followers 1500, likes 5000, views 5000+5000"
+              autoComplete="off"
+              spellCheck={false}
+              className="field-input h-[46px] pr-10 text-base"
+            />
+            {quickPaste && (
+              <button
+                type="button"
+                onClick={() => setQuickPaste('')}
+                aria-label="Clear quick paste"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:bg-elevated hover:text-ink"
               >
-                <Zap size={13} className="text-ink" />
-                <span>Quick Paste</span>
-              </label>
-              <span className="text-[11px] text-ink-muted">
-                followers 1500 · views 5000+5000
-              </span>
-            </div>
-
-            <div className="relative">
-              <input
-                id="smm-quick-paste"
-                type="text"
-                value={quickPaste}
-                onChange={(e) => setQuickPaste(e.target.value)}
-                placeholder="followers 1500, likes 5000, views 5000+5000"
-                autoComplete="off"
-                spellCheck={false}
-                className="field-input h-[48px] pr-10 text-base"
-              />
-              {quickPaste && (
-                <button
-                  type="button"
-                  onClick={() => setQuickPaste('')}
-                  aria-label="Clear quick paste"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:bg-elevated hover:text-ink"
-                >
-                  <X size={15} />
-                </button>
-              )}
-            </div>
-
-            {parsed && (
-              <div className="mt-2 min-h-[18px] text-xs">
-                {parsed.service && parsed.quantity !== null && parsed.cost !== null ? (
-                  <p className="tabular-nums-mono text-ink-muted">
-                    <span className="font-medium text-ink">{parsed.service.label}</span>
-                    {' × '}
-                    <span>{parsed.quantity.toLocaleString('en-IN')}</span>
-                    {' @ ₹'}
-                    <span>{formatRate(parsed.service.rate)}</span>
-                    {' / 1K'}
-                    {parsed.partial && (
-                      <span className="ml-2 font-sans text-ink-muted">
-                        (keep typing after + / -)
-                      </span>
-                    )}
-                  </p>
-                ) : (
-                  <p className={parsed.partial ? 'text-ink-muted' : 'text-danger-light'}>
-                    {parsed.error}
-                  </p>
-                )}
-              </div>
+                <X size={15} />
+              </button>
             )}
           </div>
 
-          <div className="surface-subtle flex flex-col justify-center px-4 py-3">
+          {quickParsed && !quickParsed.valid && !quickParsed.partial && (
+            <p className="mt-1.5 text-xs text-danger-light">{quickParsed.error}</p>
+          )}
+        </div>
+
+        <div className="border-t border-line" />
+
+        {/* Calculator Row */}
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_220px] md:items-end">
+          <div>
+            <label
+              htmlFor="smm-service-select"
+              className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+            >
+              Service
+            </label>
+            <select
+              id="smm-service-select"
+              value={selectedService?.key || ''}
+              onChange={(e) => handleServiceChange(e.target.value)}
+              className="field-input h-[48px] cursor-pointer"
+            >
+              {rates.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.label} — ₹{formatRate(item.rate)} / 1K
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="smm-quantity-input"
+                className="text-xs font-semibold uppercase tracking-wider text-ink-muted"
+              >
+                Quantity
+              </label>
+              <span className="text-[11px] text-ink-muted">supports + / -</span>
+            </div>
+            <input
+              ref={quantityInputRef}
+              id="smm-quantity-input"
+              type="text"
+              value={quantityExpr}
+              onChange={(e) => handleQuantityChange(e.target.value)}
+              placeholder="1000 or 5000+5000"
+              autoComplete="off"
+              spellCheck={false}
+              className="field-input tabular-nums-mono h-[48px] text-base"
+            />
+          </div>
+
+          <div className="surface-subtle flex h-[48px] items-center justify-between gap-3 px-4 md:h-auto md:flex-col md:items-start md:justify-center md:py-2.5">
             <span className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
               Estimated Cost (₹)
             </span>
             <p
               id="smm-calc-total"
-              className="tabular-nums-mono mt-1 text-3xl font-bold leading-tight text-ink"
+              className="tabular-nums-mono text-xl font-bold leading-tight text-ink md:mt-0.5 md:text-2xl"
             >
-              {parsed?.cost !== null && parsed?.cost !== undefined
-                ? formatCost(parsed.cost)
-                : '—'}
+              {estimatedCost !== null ? formatCost(estimatedCost) : '—'}
             </p>
-            <span className="mt-0.5 truncate text-[11px] text-ink-muted">
-              {parsed?.service ? parsed.service.label : 'Paste or tap a service below'}
-            </span>
           </div>
+        </div>
+
+        {/* Live Calculation Summary / Validation */}
+        <div className="min-h-[18px] text-xs">
+          {selectedService && quantityEval.quantity !== null && estimatedCost !== null ? (
+            <p className="tabular-nums-mono text-ink-muted">
+              <span className="font-medium text-ink">{selectedService.label}</span>
+              {' × '}
+              <span>{quantityEval.quantity.toLocaleString('en-IN')}</span>
+              {' @ ₹'}
+              <span>{formatRate(selectedService.rate)}</span>
+              {' / 1K'}
+              {quantityEval.partial && (
+                <span className="ml-2 font-sans text-ink-muted">
+                  (keep typing after + / -)
+                </span>
+              )}
+            </p>
+          ) : (
+            <p className={quantityEval.partial ? 'text-ink-muted' : 'text-danger-light'}>
+              {quantityEval.error}
+            </p>
+          )}
         </div>
       </section>
 
@@ -349,7 +493,7 @@ export default function Smm() {
             Featured Instagram Rates
           </h2>
           <span className="text-[11px] text-ink-muted">
-            All prices per 1K · Tap to fill
+            All prices per 1K · Tap to select
           </span>
         </div>
 
@@ -358,7 +502,7 @@ export default function Smm() {
             <FeaturedRateCard
               key={item.key}
               item={item}
-              isSelected={parsed?.service?.key === item.key}
+              isSelected={selectedService?.key === item.key}
               onSelect={handleSelectRate}
             />
           ))}
