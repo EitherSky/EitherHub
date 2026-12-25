@@ -29,6 +29,7 @@ function createDefaultCells() {
         actualAmount: null,
         proofNote: '',
         proofImage: '',
+        proofHash: '',
         status: 'pending',
         mismatchDiff: 0,
         verified: false,
@@ -137,6 +138,7 @@ router.patch('/cell', async (req, res, next) => {
         actualAmount: null,
         proofNote: '',
         proofImage: '',
+        proofHash: '',
         status: 'pending',
         mismatchDiff: 0,
         verified: false,
@@ -179,10 +181,40 @@ router.patch('/cell', async (req, res, next) => {
 
       const proofNote = typeof body.proofNote === 'string' ? body.proofNote.trim().slice(0, 500) : '';
       const proofImage = typeof body.proofImage === 'string' ? body.proofImage.trim().slice(0, 500000) : '';
+      const proofHash = typeof body.proofHash === 'string' ? body.proofHash.trim().slice(0, 128) : '';
       if (!proofNote && !proofImage) {
         return res
           .status(400)
           .json({ error: 'Provide a proof note (UTR / cash note) or upload a screenshot.' });
+      }
+
+      if (proofHash) {
+        const dupImageCell = state.cells.find(
+          (item) =>
+            (item.row !== row || item.col !== col) &&
+            item.proofHash &&
+            item.proofHash === proofHash
+        );
+        if (dupImageCell) {
+          return res.status(400).json({
+            error: `Duplicate screenshot already used on R${dupImageCell.row + 1}:C${dupImageCell.col + 1}.`,
+          });
+        }
+      }
+
+      if (proofNote) {
+        const normalizedNote = proofNote.toLowerCase();
+        const dupNoteCell = state.cells.find(
+          (item) =>
+            (item.row !== row || item.col !== col) &&
+            item.proofNote &&
+            item.proofNote.trim().toLowerCase() === normalizedNote
+        );
+        if (dupNoteCell) {
+          return res.status(400).json({
+            error: `Duplicate UTR / proof note already used on R${dupNoteCell.row + 1}:C${dupNoteCell.col + 1}.`,
+          });
+        }
       }
 
       const expectedAmount = Number(cell.amount) || 0;
@@ -192,6 +224,7 @@ router.patch('/cell', async (req, res, next) => {
       cell.actualAmount = roundedActual;
       cell.proofNote = proofNote;
       cell.proofImage = proofImage;
+      cell.proofHash = proofHash;
       cell.mismatchDiff = diff;
 
       if (diff === 0) {
@@ -229,6 +262,7 @@ router.patch('/cell', async (req, res, next) => {
       cell.mismatchDiff = 0;
       cell.proofNote = '';
       cell.proofImage = '';
+      cell.proofHash = '';
       cell.completedAt = null;
       appendLog(state, {
         cellKey,
@@ -317,6 +351,7 @@ router.post('/clear', async (req, res, next) => {
       cell.actualAmount = null;
       cell.proofNote = '';
       cell.proofImage = '';
+      cell.proofHash = '';
       cell.status = 'pending';
       cell.mismatchDiff = 0;
       cell.verified = false;

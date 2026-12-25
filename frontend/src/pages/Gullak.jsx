@@ -27,6 +27,82 @@ import { api } from '../api.js';
 
 const SESSION_KEY = 'eitherhub_admin_key';
 const DENOMINATIONS = [500, 400, 300, 200, 100];
+const PAYMENT_KEYWORDS = [
+  'paid',
+  'completed',
+  'successful',
+  'success',
+  'sent',
+  'debited',
+  'upi',
+  'utr',
+  'ref',
+  'transaction',
+  'google pay',
+  'phonepe',
+  'paytm',
+  'bhim',
+  '₹',
+  'rs',
+];
+
+async function computeFileSha256(file) {
+  const buffer = await file.arrayBuffer();
+  const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function textContainsAmount(text, amount) {
+  const num = Math.round(Number(amount) || 0);
+  if (num <= 0) return true;
+  const plain = String(num);
+  const grouped = num.toLocaleString('en-IN');
+  const escapedPlain = plain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escapedGrouped = grouped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(
+    `(?:^|[^0-9])(?:${escapedPlain}|${escapedGrouped})(?:\\.00)?(?:[^0-9]|$)`,
+    'i'
+  );
+  return pattern.test(text);
+}
+
+async function validateProofImageOcr(dataUrl, expectedAmount, actualAmount) {
+  const { createWorker } = await import('tesseract.js');
+  const worker = await createWorker('eng');
+  try {
+    const {
+      data: { text = '' },
+    } = await worker.recognize(dataUrl);
+    const normalized = String(text || '').toLowerCase();
+
+    const hasKeyword = PAYMENT_KEYWORDS.some((kw) => normalized.includes(kw));
+    if (!hasKeyword) {
+      return {
+        valid: false,
+        error: `Random/unrelated image — Screenshot does not look like a valid payment proof for ₹${expectedAmount}.`,
+      };
+    }
+
+    const hasExpected = textContainsAmount(text, expectedAmount);
+    const hasActual =
+      Number.isFinite(Number(actualAmount)) &&
+      Number(actualAmount) !== expectedAmount &&
+      textContainsAmount(text, actualAmount);
+
+    if (!hasExpected && !hasActual) {
+      return {
+        valid: false,
+        error: `Amount ₹${expectedAmount} not found in screenshot — Screenshot does not look like a valid payment proof for ₹${expectedAmount}.`,
+      };
+    }
+
+    return { valid: true, error: '' };
+  } finally {
+    await worker.terminate();
+  }
+}
 const MILESTONES = [
   { amount: 5000, label: '₹5K' },
   { amount: 10000, label: '₹10K' },
@@ -251,7 +327,10 @@ export default function Gullak() {
   const [actualAmountInput, setActualAmountInput] = useState('');
   const [proofNoteInput, setProofNoteInput] = useState('');
   const [proofImageInput, setProofImageInput] = useState('');
+  const [proofHashInput, setProofHashInput] = useState('');
   const [proofImageError, setProofImageError] = useState('');
+  const [ocrScanning, setOcrScanning] = useState(false);
+  const [ocrValid, setOcrValid] = useState(true);
 
   function flashNotice(message) {
     setNotice(message);
@@ -396,6 +475,7 @@ export default function Gullak() {
                 : Number(cell.actualAmount),
             proofNote: cell.proofNote || '',
             proofImage: cell.proofImage || '',
+            proofHash: cell.proofHash || '',
             status: cell.status || (cell.verified ? 'verified' : 'pending'),
             mismatchDiff: Number(cell.mismatchDiff) || 0,
             verified: Boolean(cell.verified),
@@ -474,28 +554,70 @@ export default function Gullak() {
     );
     setProofNoteInput(cell.proofNote || '');
     setProofImageInput(cell.proofImage || '');
+    setProofHashInput(cell.proofHash || '');
     setProofImageError('');
+    setOcrScanning(false);
+    setOcrValid(true);
   }, []);
 
   async function handleProofImageChange(e) {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !proofCell) return;
+
     setProofImageError('');
+    setOcrScanning(true);
+    setOcrValid(false);
     try {
+      const hash = await computeFileSha256(file);
+      const cellsList = Array.isArray(gullak?.cells) ? gullak.cells : [];
+      const dupCell = cellsList.find(
+        (c) =>
+          (c.row !== proofCell.row || c.col !== proofCell.col) &&
+          c.proofHash &&
+          c.proofHash === hash
+      );
+
+      if (dupCell) {
+        setProofImageInput('');
+        setProofHashInput('');
+        setProofImageError(
+          `Duplicate screenshot already used on R${dupCell.row + 1}:C${dupCell.col + 1}.`
+        );
+        setOcrValid(false);
+        return;
+      }
+
       const dataUrl = await compressImageToDataUrl(file);
       setProofImageInput(dataUrl);
+      setProofHashInput(hash);
+
+      const ocrResult = await validateProofImageOcr(
+        dataUrl,
+        proofCell.amount,
+        actualAmountInput
+      );
+      setOcrValid(ocrResult.valid);
+      if (!ocrResult.valid) {
+        setProofImageError(ocrResult.error);
+      }
     } catch (err) {
-      setProofImageError(err.message);
+      setProofImageInput('');
+      setProofHashInput('');
+      setOcrValid(false);
+      setProofImageError(err.message || 'Failed to scan screenshot.');
+    } finally {
+      setOcrScanning(false);
     }
   }
 
   async function handleSubmitProof(e) {
     e.preventDefault();
-    if (!proofCell) return;
+    if (!proofCell || ocrScanning) return;
 
     const actualNum = Number(actualAmountInput);
     if (actualAmountInput === '' || !Number.isFinite(actualNum) || actualNum < 0) return;
     if (!proofNoteInput.trim() && !proofImageInput) return;
+    if (proofImageInput && !ocrValid) return;
 
     setSaving(true);
     setError('');
@@ -507,6 +629,7 @@ export default function Gullak() {
         actualAmount: Math.round(actualNum),
         proofNote: proofNoteInput.trim(),
         proofImage: proofImageInput,
+        proofHash: proofHashInput,
       });
       if (data?.state) setGullak(data.state);
 
@@ -746,11 +869,30 @@ export default function Gullak() {
     );
   }
 
+  const duplicateNoteError = (() => {
+    if (!proofCell) return '';
+    const trimmed = proofNoteInput.trim().toLowerCase();
+    if (!trimmed) return '';
+    const cellsList = Array.isArray(gullak?.cells) ? gullak.cells : [];
+    const dup = cellsList.find(
+      (c) =>
+        (c.row !== proofCell.row || c.col !== proofCell.col) &&
+        c.proofNote &&
+        c.proofNote.trim().toLowerCase() === trimmed
+    );
+    return dup
+      ? `Duplicate UTR / proof note already used on R${dup.row + 1}:C${dup.col + 1}.`
+      : '';
+  })();
+
   const proofCanSubmit =
+    !ocrScanning &&
+    !duplicateNoteError &&
     actualAmountInput !== '' &&
     Number.isFinite(Number(actualAmountInput)) &&
     Number(actualAmountInput) >= 0 &&
-    Boolean(proofNoteInput.trim() || proofImageInput);
+    Boolean(proofNoteInput.trim() || proofImageInput) &&
+    (!proofImageInput || ocrValid);
 
   const proofDiff =
     proofCell && actualAmountInput !== '' && Number.isFinite(Number(actualAmountInput))
@@ -1409,6 +1551,9 @@ export default function Gullak() {
                 placeholder="e.g. UTR 432189012345 or Cash in box"
                 className="field-input text-sm"
               />
+              {duplicateNoteError && (
+                <p className="mt-1 text-xs text-danger-light">{duplicateNoteError}</p>
+              )}
             </div>
 
             <div>
@@ -1418,26 +1563,48 @@ export default function Gullak() {
               <div className="flex flex-wrap items-center gap-2">
                 <label className="btn-secondary cursor-pointer px-3 py-2 text-xs">
                   <ImagePlus size={14} />
-                  <span>{proofImageInput ? 'Replace Image' : 'Upload Screenshot'}</span>
+                  <span>
+                    {ocrScanning
+                      ? 'Scanning proof…'
+                      : proofImageInput
+                      ? 'Replace Image'
+                      : 'Upload Screenshot'}
+                  </span>
                   <input
                     type="file"
                     accept="image/*"
+                    disabled={ocrScanning}
                     onChange={handleProofImageChange}
                     className="hidden"
                   />
                 </label>
-                {proofImageInput && (
+                {proofImageInput && !ocrScanning && (
                   <button
                     type="button"
-                    onClick={() => setProofImageInput('')}
+                    onClick={() => {
+                      setProofImageInput('');
+                      setProofHashInput('');
+                      setProofImageError('');
+                      setOcrValid(true);
+                    }}
                     className="btn-danger px-2.5 py-2 text-xs"
                   >
                     Remove
                   </button>
                 )}
               </div>
+              {ocrScanning && (
+                <p className="mt-1.5 text-xs text-ink-muted">
+                  Scanning proof… verifying payment keywords &amp; ₹{proofCell.amount}
+                </p>
+              )}
               {proofImageError && (
-                <p className="mt-1 text-xs text-danger-light">{proofImageError}</p>
+                <p className="mt-1.5 text-xs text-danger-light">{proofImageError}</p>
+              )}
+              {proofImageInput && !ocrScanning && ocrValid && !proofImageError && (
+                <p className="mt-1.5 text-xs text-success-light">
+                  Screenshot verified ✓
+                </p>
               )}
               {proofImageInput && (
                 <img

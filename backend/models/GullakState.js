@@ -8,6 +8,7 @@ const gullakCellSchema = new mongoose.Schema(
     actualAmount: { type: Number, default: null },
     proofNote: { type: String, default: '', trim: true, maxlength: 500 },
     proofImage: { type: String, default: '', maxlength: 500000 },
+    proofHash: { type: String, default: '', trim: true, maxlength: 128 },
     status: {
       type: String,
       enum: ['pending', 'verified', 'mismatch'],
@@ -29,6 +30,7 @@ const gullakLogSchema = new mongoose.Schema(
     action: { type: String, required: true, trim: true, maxlength: 40 },
     proofNote: { type: String, default: '', trim: true, maxlength: 500 },
     proofImage: { type: String, default: '', maxlength: 500000 },
+    proofHash: { type: String, default: '', trim: true, maxlength: 128 },
     timestamp: { type: Date, default: Date.now },
   },
   { _id: false }
