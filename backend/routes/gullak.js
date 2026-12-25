@@ -627,6 +627,8 @@ function extractReminderSettings(state) {
   return {
     discordWebhookUrl:
       state.discordWebhookUrl || process.env.DISCORD_GULLAK_WEBHOOK_URL || '',
+    discordUserId: state.discordUserId || process.env.DISCORD_USER_ID || '',
+    mentionMode: state.mentionMode || 'user',
     nagEnabled: state.nagEnabled !== false,
     nagStartTime: state.nagStartTime || '21:00',
     nagEndTime: state.nagEndTime || '22:30',
@@ -660,6 +662,18 @@ router.put('/settings', async (req, res, next) => {
         return res.status(400).json({ error: 'discordWebhookUrl must be a valid http(s) URL.' });
       }
       state.discordWebhookUrl = url.slice(0, 500);
+    }
+
+    if (body.discordUserId !== undefined) {
+      const userId = typeof body.discordUserId === 'string' ? body.discordUserId.trim() : '';
+      if (userId && !/^\d{15,25}$/.test(userId)) {
+        return res.status(400).json({ error: 'discordUserId must be a valid numeric Discord ID.' });
+      }
+      state.discordUserId = userId.slice(0, 32);
+    }
+
+    if (body.mentionMode !== undefined) {
+      state.mentionMode = body.mentionMode === 'everyone' ? 'everyone' : 'user';
     }
 
     if (body.nagEnabled !== undefined) {
@@ -714,7 +728,9 @@ router.post('/test-reminder', async (req, res, next) => {
     const state = await getOrSeedState();
     const overrideUrl =
       typeof req.body?.discordWebhookUrl === 'string' ? req.body.discordWebhookUrl.trim() : '';
-    await sendTestGullakReminder(state, overrideUrl);
+    const overrideUserId =
+      typeof req.body?.discordUserId === 'string' ? req.body.discordUserId.trim() : '';
+    await sendTestGullakReminder(state, overrideUrl, overrideUserId);
     return res.json({ sent: true });
   } catch (err) {
     return next(err);

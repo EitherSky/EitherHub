@@ -83,6 +83,17 @@ const gullakStateSchema = new mongoose.Schema(
       trim: true,
       maxlength: 500,
     },
+    discordUserId: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 32,
+    },
+    mentionMode: {
+      type: String,
+      enum: ['user', 'everyone'],
+      default: 'user',
+    },
     nagStartTime: {
       type: String,
       default: '21:00',

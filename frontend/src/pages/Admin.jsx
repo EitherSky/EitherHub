@@ -82,6 +82,7 @@ export default function Admin() {
   // Gullak Reminder Settings state
   const [gullakForm, setGullakForm] = useState({
     discordWebhookUrl: '',
+    discordUserId: '',
     nagEnabled: true,
     nagStartTime: '21:00',
     nagEndTime: '22:30',
@@ -179,6 +180,7 @@ export default function Admin() {
         if (s) {
           setGullakForm({
             discordWebhookUrl: s.discordWebhookUrl || '',
+            discordUserId: s.discordUserId || '',
             nagEnabled: s.nagEnabled !== false,
             nagStartTime: s.nagStartTime || '21:00',
             nagEndTime: s.nagEndTime || '22:30',
@@ -203,6 +205,7 @@ export default function Admin() {
     try {
       const data = await api.updateGullakSettings(adminKeyRef.current, {
         discordWebhookUrl: gullakForm.discordWebhookUrl.trim(),
+        discordUserId: gullakForm.discordUserId.trim(),
         nagEnabled: gullakForm.nagEnabled,
         nagStartTime: gullakForm.nagStartTime,
         nagEndTime: gullakForm.nagEndTime,
@@ -211,6 +214,7 @@ export default function Admin() {
       if (data?.settings) {
         setGullakForm({
           discordWebhookUrl: data.settings.discordWebhookUrl || '',
+          discordUserId: data.settings.discordUserId || '',
           nagEnabled: data.settings.nagEnabled !== false,
           nagStartTime: data.settings.nagStartTime || '21:00',
           nagEndTime: data.settings.nagEndTime || '22:30',
@@ -231,6 +235,7 @@ export default function Admin() {
     try {
       await api.testGullakReminder(adminKeyRef.current, {
         discordWebhookUrl: gullakForm.discordWebhookUrl.trim(),
+        discordUserId: gullakForm.discordUserId.trim(),
       });
       flashGullakNotice('Test reminder ping sent to Discord.');
     } catch (err) {
@@ -856,6 +861,30 @@ export default function Admin() {
                 className="field-input tabular-nums-mono text-sm"
               />
             </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="gullak-discord-user-id"
+              className="mb-1.5 block text-xs font-medium text-ink-muted"
+            >
+              Discord User ID (for real ping)
+            </label>
+            <input
+              id="gullak-discord-user-id"
+              type="text"
+              inputMode="numeric"
+              maxLength={32}
+              value={gullakForm.discordUserId}
+              onChange={(e) =>
+                setGullakForm((p) => ({ ...p, discordUserId: e.target.value }))
+              }
+              placeholder="1130089558734803025"
+              className="field-input tabular-nums-mono text-sm sm:max-w-sm"
+            />
+            <p className="mt-1 text-[11px] text-ink-muted">
+              Paste your Discord User ID so reminders @mention and notify you
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">

@@ -34,7 +34,12 @@ function isWithinNagWindow(minutesOfDay, startTime, endTime) {
   return minutesOfDay >= startMin || minutesOfDay <= endMin;
 }
 
-function buildReminderContent(cells, isTest = false) {
+function buildReminderContent(cells, isTest = false, options = {}) {
+  const userId = String(options.discordUserId || '').trim();
+  const mentionMode = options.mentionMode === 'everyone' ? 'everyone' : 'user';
+  const mentionPrefix =
+    mentionMode === 'everyone' ? '@everyone ' : userId ? `<@${userId}> ` : '';
+
   const mismatchCell = cells.find((cell) => cell.status === 'mismatch');
   if (mismatchCell) {
     const key = `R${mismatchCell.row + 1}:C${mismatchCell.col + 1}`;
@@ -45,7 +50,7 @@ function buildReminderContent(cells, isTest = false) {
       diff < 0
         ? `Short ₹${Math.abs(diff).toLocaleString('en-IN')}`
         : `Extra ₹${diff.toLocaleString('en-IN')}`;
-    return `${isTest ? '🧪 **[TEST]** ' : ''}⚠️ **Gullak Mismatch Alert** — Mismatch on **${key}** — Expected ₹${expected.toLocaleString(
+    return `${mentionPrefix}${isTest ? '🧪 **[TEST]** ' : ''}⚠️ **Gullak Mismatch Alert** — Mismatch on **${key}** — Expected ₹${expected.toLocaleString(
       'en-IN'
     )}, Paid ₹${paid.toLocaleString('en-IN')} (**${diffText}**)\nResolve now: ${GULLAK_URL}`;
   }
@@ -55,12 +60,12 @@ function buildReminderContent(cells, isTest = false) {
     cells.find((cell) => !cell.verified);
 
   if (!pendingCell) {
-    return `${isTest ? '🧪 **[TEST]** ' : ''}✅ **Digital Gullak** — All cells are verified!\nView matrix: ${GULLAK_URL}`;
+    return `${mentionPrefix}${isTest ? '🧪 **[TEST]** ' : ''}✅ **Digital Gullak** — All cells are verified!\nView matrix: ${GULLAK_URL}`;
   }
 
   const cellKey = `R${pendingCell.row + 1}:C${pendingCell.col + 1}`;
   const pendingAmount = Number(pendingCell.amount) || 0;
-  return `${isTest ? '🧪 **[TEST]** ' : ''}🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **${cellKey}** (**₹${pendingAmount.toLocaleString(
+  return `${mentionPrefix}${isTest ? '🧪 **[TEST]** ' : ''}🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **${cellKey}** (**₹${pendingAmount.toLocaleString(
     'en-IN'
   )}**)\nVerify now: ${GULLAK_URL}`;
 }
@@ -69,7 +74,10 @@ async function sendDiscordWebhook(webhookUrl, content) {
   const res = await fetch(webhookUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({
+      content,
+      allowed_mentions: { parse: ['users', 'everyone'] },
+    }),
   });
 
   if (!res.ok) {
@@ -122,7 +130,10 @@ async function runGullakNagCheck() {
   if (!mismatchCell && verifiedToday) return;
   if (!mismatchCell && !cells.some((c) => !c.verified)) return;
 
-  const content = buildReminderContent(cells, false);
+  const content = buildReminderContent(cells, false, {
+    discordUserId: state.discordUserId || process.env.DISCORD_USER_ID || '',
+    mentionMode: state.mentionMode || 'user',
+  });
 
   try {
     await sendDiscordWebhook(webhookUrl, content);
@@ -133,7 +144,11 @@ async function runGullakNagCheck() {
   }
 }
 
-async function sendTestGullakReminder(state, overrideWebhookUrl = '') {
+async function sendTestGullakReminder(
+  state,
+  overrideWebhookUrl = '',
+  overrideUserId = ''
+) {
   const webhookUrl = (
     overrideWebhookUrl ||
     state?.discordWebhookUrl ||
@@ -148,7 +163,16 @@ async function sendTestGullakReminder(state, overrideWebhookUrl = '') {
   }
 
   const cells = Array.isArray(state?.cells) ? state.cells : [];
-  const content = buildReminderContent(cells, true);
+  const discordUserId = (
+    overrideUserId ||
+    state?.discordUserId ||
+    process.env.DISCORD_USER_ID ||
+    ''
+  ).trim();
+  const content = buildReminderContent(cells, true, {
+    discordUserId,
+    mentionMode: state?.mentionMode || 'user',
+  });
   await sendDiscordWebhook(webhookUrl, content);
 }
 
