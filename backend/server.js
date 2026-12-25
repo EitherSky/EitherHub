@@ -11,6 +11,7 @@ const udhaarRoutes = require('./routes/udhaar');
 const blacklistRoutes = require('./routes/blacklist');
 const gullakRoutes = require('./routes/gullak');
 const adminAuth = require('./middleware/adminAuth');
+const { startGullakNagJob } = require('./jobs/gullakNag');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -202,6 +203,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[CORS] Allowed origins: ${allowedOrigins.join(', ')}`);
   }
   connectDatabase();
+  startGullakNagJob();
 });
 
 // Graceful shutdown (Railway sends SIGTERM on redeploy)

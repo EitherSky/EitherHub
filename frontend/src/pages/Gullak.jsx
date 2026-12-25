@@ -1,5 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
+  BellOff,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -11,6 +13,8 @@ import {
   History,
   KeyRound,
   LogOut,
+  PauseCircle,
+  PlayCircle,
   RefreshCw,
   RotateCcw,
   Rows3,
@@ -21,6 +25,12 @@ import { api } from '../api.js';
 
 const SESSION_KEY = 'eitherhub_admin_key';
 const DENOMINATIONS = [500, 400, 300, 200, 100];
+const MILESTONES = [
+  { amount: 5000, label: '₹5K' },
+  { amount: 10000, label: '₹10K' },
+  { amount: 15000, label: '₹15K' },
+  { amount: 20000, label: '₹20K' },
+];
 
 function formatInr(value) {
   const num = Number(value);
@@ -46,6 +56,14 @@ function formatActionLabel(action) {
       return 'Cleared All';
     case 'preset_seeded':
       return 'Preset Seeded';
+    case 'nag_enabled':
+      return 'Nag Enabled';
+    case 'nag_disabled':
+      return 'Nag Disabled';
+    case 'nag_paused_today':
+      return 'Paused Today';
+    case 'nag_resumed_today':
+      return 'Resumed Today';
     default:
       return action || 'Updated';
   }
@@ -483,6 +501,32 @@ export default function Gullak() {
     }
   }
 
+  async function handleToggleNag(payload) {
+    setSaving(true);
+    setError('');
+    try {
+      const data = await api.toggleGullakNag(adminKeyRef.current, payload);
+      if (data?.state) {
+        setGullak(data.state);
+        if (payload.pauseToday !== undefined) {
+          flashNotice(
+            data.state.pausedToday
+              ? "Paused today's Discord ping until tomorrow."
+              : "Resumed today's Discord ping."
+          );
+        } else {
+          flashNotice(
+            data.state.nagEnabled ? 'Discord Nag Mode ON.' : 'Discord Nag Mode OFF.'
+          );
+        }
+      }
+    } catch (err) {
+      if (!handleUnauthorized(err)) setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function handleExportCsv() {
     const headers = [
       'Row',
@@ -632,6 +676,38 @@ export default function Gullak() {
 
           <button
             type="button"
+            onClick={() => handleToggleNag({ nagEnabled: !(gullak?.nagEnabled !== false) })}
+            disabled={saving || !gullak}
+            title="Toggle Discord Nag Mode (21:00–22:30 IST)"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-40 ${
+              gullak?.nagEnabled !== false
+                ? 'border-accent/50 bg-elevated text-ink'
+                : 'border-line bg-surface text-ink-muted hover:text-ink'
+            }`}
+          >
+            {gullak?.nagEnabled !== false ? <Bell size={14} /> : <BellOff size={14} />}
+            <span>{gullak?.nagEnabled !== false ? 'Nag: ON' : 'Nag: OFF'}</span>
+          </button>
+
+          {gullak?.nagEnabled !== false && (
+            <button
+              type="button"
+              onClick={() => handleToggleNag({ pauseToday: !gullak?.pausedToday })}
+              disabled={saving || !gullak}
+              title="Stop Discord pings for the rest of today (resumes tomorrow)"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-40 ${
+                gullak?.pausedToday
+                  ? 'border-success/40 bg-success/10 text-success-light'
+                  : 'border-line bg-surface text-ink hover:bg-elevated'
+              }`}
+            >
+              {gullak?.pausedToday ? <PlayCircle size={14} /> : <PauseCircle size={14} />}
+              <span>{gullak?.pausedToday ? 'Paused Today' : "Pause Today's Ping"}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
             onClick={() => setLogsOpen(true)}
             className="btn-secondary px-3 py-2 text-xs"
           >
@@ -743,6 +819,48 @@ export default function Gullak() {
             />
           </div>
         </div>
+
+        {/* 4 Milestone Checkpoints (₹5K, ₹10K, ₹15K, ₹20K) */}
+        {(() => {
+          const nextMilestone = MILESTONES.find((m) => stats.verifiedAmount < m.amount) || null;
+          const toNext = nextMilestone ? Math.max(0, nextMilestone.amount - stats.verifiedAmount) : 0;
+          return (
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="mr-0.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                  Milestones:
+                </span>
+                {MILESTONES.map((milestone) => {
+                  const unlocked = stats.verifiedAmount >= milestone.amount;
+                  return (
+                    <span
+                      key={milestone.amount}
+                      className={`tabular-nums-mono inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold ${
+                        unlocked
+                          ? 'border-success/45 bg-success/10 text-success-light'
+                          : 'border-line bg-canvas text-ink-muted'
+                      }`}
+                    >
+                      {unlocked && <Check size={12} />}
+                      <span>{milestone.label}</span>
+                      {unlocked && (
+                        <span className="font-sans text-[10px] font-medium uppercase tracking-wide">
+                          Unlocked
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+
+              <span className="tabular-nums-mono text-xs text-ink-muted">
+                {nextMilestone
+                  ? `${formatInr(toNext)} to ${nextMilestone.label}`
+                  : 'All milestones unlocked'}
+              </span>
+            </div>
+          );
+        })()}
 
         {/* Value Breakdown Pills + Bulk Actions */}
         <div className="flex flex-col gap-3 border-t border-line pt-3.5 sm:flex-row sm:items-center sm:justify-between">

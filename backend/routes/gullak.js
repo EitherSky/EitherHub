@@ -1,6 +1,7 @@
 const express = require('express');
 const GullakState = require('../models/GullakState');
 const adminAuth = require('../middleware/adminAuth');
+const { getIstDateKey } = require('../jobs/gullakNag');
 
 const router = express.Router();
 
@@ -65,11 +66,30 @@ async function getOrSeedState() {
   return state;
 }
 
+function serializeState(doc) {
+  const obj = typeof doc.toObject === 'function' ? doc.toObject() : doc;
+  const todayKey = getIstDateKey();
+  const cells = Array.isArray(obj.cells) ? obj.cells : [];
+  const verifiedToday = cells.some(
+    (cell) =>
+      cell.verified &&
+      cell.completedAt &&
+      getIstDateKey(new Date(cell.completedAt)) === todayKey
+  );
+
+  return {
+    ...obj,
+    nagEnabled: obj.nagEnabled !== false,
+    pausedToday: obj.nagPausedDate === todayKey,
+    verifiedToday,
+  };
+}
+
 // GET /api/gullak (admin-only)
 router.get('/', async (req, res, next) => {
   try {
     const state = await getOrSeedState();
-    return res.json({ state: state.toObject() });
+    return res.json({ state: serializeState(state) });
   } catch (err) {
     return next(err);
   }
@@ -136,7 +156,7 @@ router.patch('/cell', async (req, res, next) => {
     state.updatedAt = new Date();
     await state.save();
 
-    return res.json({ state: state.toObject(), cell });
+    return res.json({ state: serializeState(state), cell });
   } catch (err) {
     return next(err);
   }
@@ -168,7 +188,7 @@ router.post('/check-all', async (req, res, next) => {
 
     state.updatedAt = now;
     await state.save();
-    return res.json({ state: state.toObject() });
+    return res.json({ state: serializeState(state) });
   } catch (err) {
     return next(err);
   }
@@ -190,7 +210,7 @@ router.post('/reset', async (req, res, next) => {
 
     state.updatedAt = new Date();
     await state.save();
-    return res.json({ state: state.toObject() });
+    return res.json({ state: serializeState(state) });
   } catch (err) {
     return next(err);
   }
@@ -214,7 +234,46 @@ router.post('/clear', async (req, res, next) => {
 
     state.updatedAt = new Date();
     await state.save();
-    return res.json({ state: state.toObject() });
+    return res.json({ state: serializeState(state) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// POST /api/gullak/toggle-nag (admin-only)
+router.post('/toggle-nag', async (req, res, next) => {
+  try {
+    const state = await getOrSeedState();
+    const body = req.body || {};
+    const todayKey = getIstDateKey();
+
+    if (body.pauseToday !== undefined) {
+      const shouldPause = Boolean(body.pauseToday);
+      state.nagPausedDate = shouldPause ? todayKey : '';
+      appendLog(state, {
+        cellKey: 'NAG',
+        amount: 0,
+        action: shouldPause ? 'nag_paused_today' : 'nag_resumed_today',
+      });
+    } else if (body.nagEnabled !== undefined) {
+      state.nagEnabled = Boolean(body.nagEnabled);
+      appendLog(state, {
+        cellKey: 'NAG',
+        amount: 0,
+        action: state.nagEnabled ? 'nag_enabled' : 'nag_disabled',
+      });
+    } else {
+      state.nagEnabled = state.nagEnabled === false;
+      appendLog(state, {
+        cellKey: 'NAG',
+        amount: 0,
+        action: state.nagEnabled ? 'nag_enabled' : 'nag_disabled',
+      });
+    }
+
+    state.updatedAt = new Date();
+    await state.save();
+    return res.json({ state: serializeState(state) });
   } catch (err) {
     return next(err);
   }

@@ -209,6 +209,13 @@ export const api = {
       method: 'POST',
       headers: adminHeaders(adminKey),
     }),
+
+  toggleGullakNag: (adminKey, payload = {}) =>
+    request('/api/gullak/toggle-nag', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
 };
 
 export default api;

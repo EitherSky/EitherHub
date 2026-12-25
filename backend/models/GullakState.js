@@ -49,6 +49,20 @@ const gullakStateSchema = new mongoose.Schema(
       type: [gullakLogSchema],
       default: [],
     },
+    nagEnabled: {
+      type: Boolean,
+      default: true,
+    },
+    nagPausedDate: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 16,
+    },
+    lastNagAt: {
+      type: Date,
+      default: null,
+    },
     updatedAt: {
       type: Date,
       default: Date.now,
