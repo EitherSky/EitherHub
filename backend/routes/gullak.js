@@ -1,7 +1,7 @@
 const express = require('express');
 const GullakState = require('../models/GullakState');
 const adminAuth = require('../middleware/adminAuth');
-const { getIstDateKey } = require('../jobs/gullakNag');
+const { getIstDateKey, sendTestGullakReminder } = require('../jobs/gullakNag');
 
 const router = express.Router();
 
@@ -617,6 +617,105 @@ router.post('/configure', async (req, res, next) => {
     state.updatedAt = new Date();
     await state.save();
     return res.json({ state: serializeState(state) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+function extractReminderSettings(state) {
+  const todayKey = getIstDateKey();
+  return {
+    discordWebhookUrl:
+      state.discordWebhookUrl || process.env.DISCORD_GULLAK_WEBHOOK_URL || '',
+    nagEnabled: state.nagEnabled !== false,
+    nagStartTime: state.nagStartTime || '21:00',
+    nagEndTime: state.nagEndTime || '22:30',
+    nagIntervalMinutes: Number(state.nagIntervalMinutes) || 5,
+    pausedToday: state.nagPausedDate === todayKey,
+    lastNagAt: state.lastNagAt || null,
+  };
+}
+
+// GET /api/gullak/settings (admin-only)
+router.get('/settings', async (req, res, next) => {
+  try {
+    const state = await getOrSeedState();
+    return res.json({ settings: extractReminderSettings(state) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// PUT /api/gullak/settings (admin-only)
+router.put('/settings', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+    const state = await getOrSeedState();
+
+    if (body.discordWebhookUrl !== undefined) {
+      const url = typeof body.discordWebhookUrl === 'string' ? body.discordWebhookUrl.trim() : '';
+      if (url && !/^https?:\/\/.+/i.test(url)) {
+        return res.status(400).json({ error: 'discordWebhookUrl must be a valid http(s) URL.' });
+      }
+      state.discordWebhookUrl = url.slice(0, 500);
+    }
+
+    if (body.nagEnabled !== undefined) {
+      state.nagEnabled = Boolean(body.nagEnabled);
+    }
+
+    if (body.nagStartTime !== undefined) {
+      const start = String(body.nagStartTime || '').trim();
+      if (!timeRegex.test(start)) {
+        return res.status(400).json({ error: 'nagStartTime must be in HH:MM (24-hour) format.' });
+      }
+      state.nagStartTime = start;
+    }
+
+    if (body.nagEndTime !== undefined) {
+      const end = String(body.nagEndTime || '').trim();
+      if (!timeRegex.test(end)) {
+        return res.status(400).json({ error: 'nagEndTime must be in HH:MM (24-hour) format.' });
+      }
+      state.nagEndTime = end;
+    }
+
+    if (body.nagIntervalMinutes !== undefined) {
+      const interval = Number(body.nagIntervalMinutes);
+      if (!Number.isFinite(interval) || interval < 1 || interval > 1440) {
+        return res.status(400).json({ error: 'nagIntervalMinutes must be between 1 and 1440.' });
+      }
+      state.nagIntervalMinutes = Math.floor(interval);
+    }
+
+    appendLog(state, {
+      cellKey: 'SETTINGS',
+      amount: 0,
+      action: 'settings_updated',
+      proofNote: `${state.nagStartTime}–${state.nagEndTime} IST · ${state.nagIntervalMinutes}m`,
+    });
+
+    state.updatedAt = new Date();
+    await state.save();
+    return res.json({
+      settings: extractReminderSettings(state),
+      state: serializeState(state),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// POST /api/gullak/test-reminder (admin-only)
+router.post('/test-reminder', async (req, res, next) => {
+  try {
+    const state = await getOrSeedState();
+    const overrideUrl =
+      typeof req.body?.discordWebhookUrl === 'string' ? req.body.discordWebhookUrl.trim() : '';
+    await sendTestGullakReminder(state, overrideUrl);
+    return res.json({ sent: true });
   } catch (err) {
     return next(err);
   }

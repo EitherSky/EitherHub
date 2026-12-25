@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Bell,
   CheckCircle2,
   IndianRupee,
   KeyRound,
@@ -9,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Send,
   ShieldCheck,
   Trash2,
   Wallet,
@@ -77,6 +79,20 @@ export default function Admin() {
   const [loadingSmmBalance, setLoadingSmmBalance] = useState(false);
   const [smmBalanceError, setSmmBalanceError] = useState('');
 
+  // Gullak Reminder Settings state
+  const [gullakForm, setGullakForm] = useState({
+    discordWebhookUrl: '',
+    nagEnabled: true,
+    nagStartTime: '21:00',
+    nagEndTime: '22:30',
+    nagIntervalMinutes: '5',
+  });
+  const [loadingGullakSettings, setLoadingGullakSettings] = useState(false);
+  const [savingGullakSettings, setSavingGullakSettings] = useState(false);
+  const [testingGullakPing, setTestingGullakPing] = useState(false);
+  const [gullakNotice, setGullakNotice] = useState('');
+  const [gullakError, setGullakError] = useState('');
+
   // Featured Instagram Rates state
   const [featuredRates, setFeaturedRates] = useState(() =>
     DEFAULT_FEATURED_RATES.map((item) => ({ ...item }))
@@ -99,6 +115,11 @@ export default function Admin() {
   function flashFeaturedNotice(message) {
     setFeaturedNotice(message);
     setTimeout(() => setFeaturedNotice((prev) => (prev === message ? '' : prev)), 3000);
+  }
+
+  function flashGullakNotice(message) {
+    setGullakNotice(message);
+    setTimeout(() => setGullakNotice((prev) => (prev === message ? '' : prev)), 3000);
   }
 
   function handleLogout(message = '') {
@@ -145,6 +166,79 @@ export default function Admin() {
     },
     [handleUnauthorized]
   );
+
+  const loadGullakSettings = useCallback(
+    async (activeKey) => {
+      const key = activeKey || adminKeyRef.current;
+      if (!key) return;
+      setLoadingGullakSettings(true);
+      setGullakError('');
+      try {
+        const data = await api.getGullakSettings(key);
+        const s = data?.settings;
+        if (s) {
+          setGullakForm({
+            discordWebhookUrl: s.discordWebhookUrl || '',
+            nagEnabled: s.nagEnabled !== false,
+            nagStartTime: s.nagStartTime || '21:00',
+            nagEndTime: s.nagEndTime || '22:30',
+            nagIntervalMinutes: String(s.nagIntervalMinutes || 5),
+          });
+        }
+      } catch (err) {
+        if (!handleUnauthorized(err)) {
+          setGullakError(err.message);
+        }
+      } finally {
+        setLoadingGullakSettings(false);
+      }
+    },
+    [handleUnauthorized]
+  );
+
+  async function handleSaveGullakSettings(e) {
+    e.preventDefault();
+    setSavingGullakSettings(true);
+    setGullakError('');
+    try {
+      const data = await api.updateGullakSettings(adminKeyRef.current, {
+        discordWebhookUrl: gullakForm.discordWebhookUrl.trim(),
+        nagEnabled: gullakForm.nagEnabled,
+        nagStartTime: gullakForm.nagStartTime,
+        nagEndTime: gullakForm.nagEndTime,
+        nagIntervalMinutes: Number(gullakForm.nagIntervalMinutes) || 5,
+      });
+      if (data?.settings) {
+        setGullakForm({
+          discordWebhookUrl: data.settings.discordWebhookUrl || '',
+          nagEnabled: data.settings.nagEnabled !== false,
+          nagStartTime: data.settings.nagStartTime || '21:00',
+          nagEndTime: data.settings.nagEndTime || '22:30',
+          nagIntervalMinutes: String(data.settings.nagIntervalMinutes || 5),
+        });
+      }
+      flashGullakNotice('Gullak reminder settings saved.');
+    } catch (err) {
+      if (!handleUnauthorized(err)) setGullakError(err.message);
+    } finally {
+      setSavingGullakSettings(false);
+    }
+  }
+
+  async function handleTestGullakPing() {
+    setTestingGullakPing(true);
+    setGullakError('');
+    try {
+      await api.testGullakReminder(adminKeyRef.current, {
+        discordWebhookUrl: gullakForm.discordWebhookUrl.trim(),
+      });
+      flashGullakNotice('Test reminder ping sent to Discord.');
+    } catch (err) {
+      if (!handleUnauthorized(err)) setGullakError(err.message);
+    } finally {
+      setTestingGullakPing(false);
+    }
+  }
 
   const loadFeaturedRates = useCallback(async () => {
     setLoadingFeaturedRates(true);
@@ -276,6 +370,7 @@ export default function Admin() {
       const keyToUse = activeKey || adminKeyRef.current;
       if (keyToUse) {
         loadSmmBalance(keyToUse);
+        loadGullakSettings(keyToUse);
       }
       loadFeaturedRates();
       try {
@@ -292,7 +387,7 @@ export default function Admin() {
         setLoadingRates(false);
       }
     },
-    [loadSmmBalance, loadFeaturedRates]
+    [loadSmmBalance, loadGullakSettings, loadFeaturedRates]
   );
 
   // Verify any saved sessionStorage key on mount
@@ -637,7 +732,158 @@ export default function Admin() {
         </section>
       </div>
 
-      {/* 2. Featured Instagram Rates (₹ / 1K) */}
+      {/* 2. Gullak Reminder Settings */}
+      <section className="surface-panel p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-accent">
+              <Bell size={17} />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold text-ink">Gullak Reminder Settings</h2>
+              <p className="text-xs text-ink-muted">
+                Configure Discord webhook reminders for pending{' '}
+                <code className="rounded border border-line bg-elevated px-1 py-0.5 text-[11px] text-ink">
+                  /gullak
+                </code>{' '}
+                deposits and mismatches.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setGullakForm((p) => ({ ...p, nagEnabled: !p.nagEnabled }))}
+            className={`self-start rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors sm:self-auto ${
+              gullakForm.nagEnabled
+                ? 'border-success/40 bg-success/10 text-success-light'
+                : 'border-line bg-canvas text-ink-muted hover:text-ink'
+            }`}
+          >
+            {gullakForm.nagEnabled ? 'Reminder: ON' : 'Reminder: OFF'}
+          </button>
+        </div>
+
+        {gullakNotice && (
+          <div className="mt-4 flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3.5 py-2.5 text-xs text-success-light">
+            <CheckCircle2 size={15} />
+            <span>{gullakNotice}</span>
+          </div>
+        )}
+
+        {gullakError && (
+          <div className="mt-4 rounded-lg border border-danger/35 bg-danger/10 px-3.5 py-2.5 text-xs text-danger-light">
+            {gullakError}
+          </div>
+        )}
+
+        <form onSubmit={handleSaveGullakSettings} className="mt-4 space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_140px_140px_130px]">
+            <div>
+              <label
+                htmlFor="gullak-webhook-url"
+                className="mb-1.5 block text-xs font-medium text-ink-muted"
+              >
+                Discord Webhook URL
+              </label>
+              <input
+                id="gullak-webhook-url"
+                type="url"
+                value={gullakForm.discordWebhookUrl}
+                onChange={(e) =>
+                  setGullakForm((p) => ({ ...p, discordWebhookUrl: e.target.value }))
+                }
+                placeholder="https://discord.com/api/webhooks/..."
+                className="field-input text-sm"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="gullak-start-time"
+                className="mb-1.5 block text-xs font-medium text-ink-muted"
+              >
+                Start Time (IST)
+              </label>
+              <input
+                id="gullak-start-time"
+                type="time"
+                required
+                value={gullakForm.nagStartTime}
+                onChange={(e) =>
+                  setGullakForm((p) => ({ ...p, nagStartTime: e.target.value }))
+                }
+                className="field-input tabular-nums-mono text-sm"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="gullak-end-time"
+                className="mb-1.5 block text-xs font-medium text-ink-muted"
+              >
+                End Time (IST)
+              </label>
+              <input
+                id="gullak-end-time"
+                type="time"
+                required
+                value={gullakForm.nagEndTime}
+                onChange={(e) =>
+                  setGullakForm((p) => ({ ...p, nagEndTime: e.target.value }))
+                }
+                className="field-input tabular-nums-mono text-sm"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="gullak-interval-min"
+                className="mb-1.5 block text-xs font-medium text-ink-muted"
+              >
+                Ping Interval (min)
+              </label>
+              <input
+                id="gullak-interval-min"
+                type="number"
+                min={1}
+                max={1440}
+                required
+                value={gullakForm.nagIntervalMinutes}
+                onChange={(e) =>
+                  setGullakForm((p) => ({ ...p, nagIntervalMinutes: e.target.value }))
+                }
+                className="field-input tabular-nums-mono text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              id="save-gullak-settings-btn"
+              type="submit"
+              disabled={savingGullakSettings || loadingGullakSettings}
+              className="btn-primary"
+            >
+              <Save size={15} />
+              <span>{savingGullakSettings ? 'Saving…' : 'Save Settings'}</span>
+            </button>
+
+            <button
+              id="test-gullak-ping-btn"
+              type="button"
+              onClick={handleTestGullakPing}
+              disabled={testingGullakPing || loadingGullakSettings}
+              className="btn-secondary"
+            >
+              <Send size={15} />
+              <span>{testingGullakPing ? 'Sending…' : 'Send Test Ping'}</span>
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* 3. Featured Instagram Rates (₹ / 1K) */}
       <section className="surface-panel p-5 sm:p-6">
         <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
           <div>

@@ -3,8 +3,8 @@ const mongoose = require('mongoose');
 const GullakState = require('../models/GullakState');
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
-const WINDOW_START_MIN = 21 * 60; // 21:00 IST
-const WINDOW_END_MIN = 22 * 60 + 30; // 22:30 IST
+const DEFAULT_START_MIN = 21 * 60; // 21:00 IST
+const DEFAULT_END_MIN = 22 * 60 + 30; // 22:30 IST
 const GULLAK_URL = 'https://eitherhub.vercel.app/gullak';
 
 function getIstParts(date = new Date()) {
@@ -18,25 +18,97 @@ function getIstDateKey(date = new Date()) {
   return getIstParts(date).dateKey;
 }
 
-function isWithinNagWindow(minutesOfDay) {
-  return minutesOfDay >= WINDOW_START_MIN && minutesOfDay <= WINDOW_END_MIN;
+function parseTimeToMinutes(hhmm, fallback) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(hhmm || '').trim());
+  if (!match) return fallback;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function isWithinNagWindow(minutesOfDay, startTime, endTime) {
+  const startMin = parseTimeToMinutes(startTime, DEFAULT_START_MIN);
+  const endMin = parseTimeToMinutes(endTime, DEFAULT_END_MIN);
+  if (startMin <= endMin) {
+    return minutesOfDay >= startMin && minutesOfDay <= endMin;
+  }
+  // Overnight window support (e.g. 23:00 to 01:00)
+  return minutesOfDay >= startMin || minutesOfDay <= endMin;
+}
+
+function buildReminderContent(cells, isTest = false) {
+  const mismatchCell = cells.find((cell) => cell.status === 'mismatch');
+  if (mismatchCell) {
+    const key = `R${mismatchCell.row + 1}:C${mismatchCell.col + 1}`;
+    const expected = Number(mismatchCell.amount) || 0;
+    const paid = Number(mismatchCell.actualAmount) || 0;
+    const diff = paid - expected;
+    const diffText =
+      diff < 0
+        ? `Short ₹${Math.abs(diff).toLocaleString('en-IN')}`
+        : `Extra ₹${diff.toLocaleString('en-IN')}`;
+    return `${isTest ? '🧪 **[TEST]** ' : ''}⚠️ **Gullak Mismatch Alert** — Mismatch on **${key}** — Expected ₹${expected.toLocaleString(
+      'en-IN'
+    )}, Paid ₹${paid.toLocaleString('en-IN')} (**${diffText}**)\nResolve now: ${GULLAK_URL}`;
+  }
+
+  const pendingCell =
+    cells.find((cell) => !cell.verified && Number(cell.amount) > 0) ||
+    cells.find((cell) => !cell.verified);
+
+  if (!pendingCell) {
+    return `${isTest ? '🧪 **[TEST]** ' : ''}✅ **Digital Gullak** — All cells are verified!\nView matrix: ${GULLAK_URL}`;
+  }
+
+  const cellKey = `R${pendingCell.row + 1}:C${pendingCell.col + 1}`;
+  const pendingAmount = Number(pendingCell.amount) || 0;
+  return `${isTest ? '🧪 **[TEST]** ' : ''}🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **${cellKey}** (**₹${pendingAmount.toLocaleString(
+    'en-IN'
+  )}**)\nVerify now: ${GULLAK_URL}`;
+}
+
+async function sendDiscordWebhook(webhookUrl, content) {
+  const res = await fetch(webhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Discord webhook failed (${res.status})${errText ? `: ${errText.slice(0, 120)}` : ''}`);
+  }
 }
 
 async function runGullakNagCheck() {
-  const webhookUrl = (process.env.DISCORD_GULLAK_WEBHOOK_URL || '').trim();
-  if (!webhookUrl) return;
   if (mongoose.connection.readyState !== 1) return;
-
-  const { dateKey, minutesOfDay } = getIstParts();
-  if (!isWithinNagWindow(minutesOfDay)) return;
 
   const state = await GullakState.findOne();
   if (!state) return;
+
+  const webhookUrl = (state.discordWebhookUrl || process.env.DISCORD_GULLAK_WEBHOOK_URL || '').trim();
+  if (!webhookUrl) return;
   if (state.nagEnabled === false) return;
+
+  const { dateKey, minutesOfDay } = getIstParts();
   if (state.nagPausedDate === dateKey) return;
+  if (!isWithinNagWindow(minutesOfDay, state.nagStartTime, state.nagEndTime)) return;
+
+  const envInterval = Number(process.env.GULLAK_PING_INTERVAL_MIN);
+  const configuredInterval = Number(state.nagIntervalMinutes);
+  const intervalMin =
+    Number.isFinite(configuredInterval) && configuredInterval >= 1
+      ? Math.floor(configuredInterval)
+      : Number.isFinite(envInterval) && envInterval >= 1
+      ? Math.floor(envInterval)
+      : 5;
+
+  if (state.lastNagAt) {
+    const elapsedMs = Date.now() - new Date(state.lastNagAt).getTime();
+    if (elapsedMs < intervalMin * 60 * 1000 - 5000) {
+      return;
+    }
+  }
 
   const cells = Array.isArray(state.cells) ? state.cells : [];
-
   const mismatchCell = cells.find((cell) => cell.status === 'mismatch');
   const verifiedToday = cells.some(
     (cell) =>
@@ -48,45 +120,12 @@ async function runGullakNagCheck() {
 
   // Stop pinging only when there are NO mismatches AND today has a verified cell
   if (!mismatchCell && verifiedToday) return;
+  if (!mismatchCell && !cells.some((c) => !c.verified)) return;
 
-  let content = '';
-  if (mismatchCell) {
-    const key = `R${mismatchCell.row + 1}:C${mismatchCell.col + 1}`;
-    const expected = Number(mismatchCell.amount) || 0;
-    const paid = Number(mismatchCell.actualAmount) || 0;
-    const diff = paid - expected;
-    const diffText =
-      diff < 0
-        ? `Short ₹${Math.abs(diff).toLocaleString('en-IN')}`
-        : `Extra ₹${diff.toLocaleString('en-IN')}`;
-    content = `⚠️ **Gullak Mismatch Alert** — Mismatch on **${key}** — Expected ₹${expected.toLocaleString(
-      'en-IN'
-    )}, Paid ₹${paid.toLocaleString('en-IN')} (**${diffText}**)\nResolve now: ${GULLAK_URL}`;
-  } else {
-    const pendingCell =
-      cells.find((cell) => !cell.verified && Number(cell.amount) > 0) ||
-      cells.find((cell) => !cell.verified);
-    if (!pendingCell) return;
-
-    const cellKey = `R${pendingCell.row + 1}:C${pendingCell.col + 1}`;
-    const pendingAmount = Number(pendingCell.amount) || 0;
-    content = `🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **${cellKey}** (**₹${pendingAmount.toLocaleString(
-      'en-IN'
-    )}**)\nVerify now: ${GULLAK_URL}`;
-  }
+  const content = buildReminderContent(cells, false);
 
   try {
-    const res = await fetch(webhookUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content }),
-    });
-
-    if (!res.ok) {
-      console.error(`[Gullak Nag] Discord webhook failed with status ${res.status}`);
-      return;
-    }
-
+    await sendDiscordWebhook(webhookUrl, content);
     state.lastNagAt = new Date();
     await state.save();
   } catch (err) {
@@ -94,18 +133,33 @@ async function runGullakNagCheck() {
   }
 }
 
+async function sendTestGullakReminder(state, overrideWebhookUrl = '') {
+  const webhookUrl = (
+    overrideWebhookUrl ||
+    state?.discordWebhookUrl ||
+    process.env.DISCORD_GULLAK_WEBHOOK_URL ||
+    ''
+  ).trim();
+
+  if (!webhookUrl) {
+    const err = new Error('Discord Webhook URL is not configured.');
+    err.status = 400;
+    throw err;
+  }
+
+  const cells = Array.isArray(state?.cells) ? state.cells : [];
+  const content = buildReminderContent(cells, true);
+  await sendDiscordWebhook(webhookUrl, content);
+}
+
 let nagTask = null;
 
 function startGullakNagJob() {
   if (nagTask) return nagTask;
 
-  const rawInterval = Number(process.env.GULLAK_PING_INTERVAL_MIN);
-  const intervalMin =
-    Number.isFinite(rawInterval) && rawInterval >= 1 ? Math.floor(rawInterval) : 5;
-  const cronExpr = intervalMin >= 60 ? '0 * * * *' : `*/${intervalMin} * * * *`;
-
+  // Check every minute and enforce state.nagIntervalMinutes dynamically
   nagTask = cron.schedule(
-    cronExpr,
+    '* * * * *',
     () => {
       runGullakNagCheck().catch((err) => {
         console.error('[Gullak Nag] Unexpected check error:', err.message);
@@ -116,16 +170,13 @@ function startGullakNagJob() {
     }
   );
 
-  console.log(
-    `[Gullak Nag] Scheduled every ${intervalMin} min (21:00–22:30 IST). Webhook ${
-      process.env.DISCORD_GULLAK_WEBHOOK_URL ? 'configured' : 'not set'
-    }.`
-  );
+  console.log('[Gullak Nag] Scheduler active (checks every 1 min against IST window & interval).');
   return nagTask;
 }
 
 module.exports = {
   getIstDateKey,
   runGullakNagCheck,
+  sendTestGullakReminder,
   startGullakNagJob,
 };

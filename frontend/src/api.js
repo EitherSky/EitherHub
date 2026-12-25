@@ -223,6 +223,25 @@ export const api = {
       headers: adminHeaders(adminKey),
       body: JSON.stringify(payload),
     }),
+
+  getGullakSettings: (adminKey) =>
+    request('/api/gullak/settings', {
+      headers: adminHeaders(adminKey),
+    }),
+
+  updateGullakSettings: (adminKey, payload) =>
+    request('/api/gullak/settings', {
+      method: 'PUT',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
+
+  testGullakReminder: (adminKey, payload = {}) =>
+    request('/api/gullak/test-reminder', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
 };
 
 export default api;

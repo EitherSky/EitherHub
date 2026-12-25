@@ -77,6 +77,30 @@ const gullakStateSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    discordWebhookUrl: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 500,
+    },
+    nagStartTime: {
+      type: String,
+      default: '21:00',
+      trim: true,
+      maxlength: 10,
+    },
+    nagEndTime: {
+      type: String,
+      default: '22:30',
+      trim: true,
+      maxlength: 10,
+    },
+    nagIntervalMinutes: {
+      type: Number,
+      default: 5,
+      min: 1,
+      max: 1440,
+    },
     nagPausedDate: {
       type: String,
       default: '',
