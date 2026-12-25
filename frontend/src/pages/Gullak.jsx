@@ -75,51 +75,109 @@ async function computeFileSha256(file) {
     .join('');
 }
 
+function preprocessImageForOcr(file) {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Invalid image file.'));
+    };
+    img.onload = () => {
+      try {
+        let { width, height } = img;
+        if (width < 1400) {
+          const scale = Math.min(2.5, 1400 / Math.max(1, width));
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+        } else if (width > 1800) {
+          const scale = 1800 / width;
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const imageData = ctx.getImageData(0, 0, width, height);
+        const data = imageData.data;
+        const contrast = 1.4;
+
+        for (let i = 0; i < data.length; i += 4) {
+          const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          const boosted = Math.max(0, Math.min(255, (gray - 128) * contrast + 128));
+          data[i] = boosted;
+          data[i + 1] = boosted;
+          data[i + 2] = boosted;
+        }
+
+        ctx.putImageData(imageData, 0, 0);
+        resolve(canvas.toDataURL('image/png'));
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.src = objectUrl;
+  });
+}
+
 function textContainsAmount(text, amount) {
   const num = Math.round(Number(amount) || 0);
   if (num <= 0) return true;
-  const plain = String(num);
-  const grouped = num.toLocaleString('en-IN');
-  const escapedPlain = plain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const escapedGrouped = grouped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(
-    `(?:^|[^0-9])(?:${escapedPlain}|${escapedGrouped})(?:\\.00)?(?:[^0-9]|$)`,
+
+  const cleaned = String(text || '')
+    .replace(/(\d),(?=\d)/g, '$1')
+    .replace(/(\d)\s*\.\s*(\d)/g, '$1.$2');
+
+  const escaped = String(num).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const directPattern = new RegExp(`\\b${escaped}(?:\\.00)?\\b`, 'i');
+  if (directPattern.test(cleaned)) return true;
+
+  const misreadPrefixPattern = new RegExp(
+    `(?:₹|rs\\.?|inr|[ftr72¥€$])[\\s.]*${escaped}(?:\\.00)?(?:[^0-9]|$)`,
     'i'
   );
-  return pattern.test(text);
+  return misreadPrefixPattern.test(cleaned);
 }
 
-async function validateProofImageOcr(dataUrl, expectedAmount, actualAmount) {
+async function validateProofImageOcr(file, expectedAmount, actualAmount) {
+  const ocrDataUrl = await preprocessImageForOcr(file);
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('eng');
   try {
     const {
       data: { text = '' },
-    } = await worker.recognize(dataUrl);
-    const normalized = String(text || '').toLowerCase();
+    } = await worker.recognize(ocrDataUrl);
+    const trimmedText = String(text || '').trim();
+    const normalized = trimmedText.toLowerCase();
 
     const hasKeyword = PAYMENT_KEYWORDS.some((kw) => normalized.includes(kw));
     if (!hasKeyword) {
       return {
         valid: false,
+        extractedText: trimmedText,
         error: `Random/unrelated image — Screenshot does not look like a valid payment proof for ₹${expectedAmount}.`,
       };
     }
 
-    const hasExpected = textContainsAmount(text, expectedAmount);
+    const hasExpected = textContainsAmount(trimmedText, expectedAmount);
     const hasActual =
       Number.isFinite(Number(actualAmount)) &&
       Number(actualAmount) !== expectedAmount &&
-      textContainsAmount(text, actualAmount);
+      textContainsAmount(trimmedText, actualAmount);
 
     if (!hasExpected && !hasActual) {
       return {
         valid: false,
+        extractedText: trimmedText,
         error: `Amount ₹${expectedAmount} not found in screenshot — Screenshot does not look like a valid payment proof for ₹${expectedAmount}.`,
       };
     }
 
-    return { valid: true, error: '' };
+    return { valid: true, extractedText: trimmedText, error: '' };
   } finally {
     await worker.terminate();
   }
@@ -354,6 +412,7 @@ export default function Gullak() {
   const [proofImageError, setProofImageError] = useState('');
   const [ocrScanning, setOcrScanning] = useState(false);
   const [ocrValid, setOcrValid] = useState(true);
+  const [ocrExtractedText, setOcrExtractedText] = useState('');
 
   // Configurator Modal state
   const [configOpen, setConfigOpen] = useState(false);
@@ -599,6 +658,7 @@ export default function Gullak() {
     setProofImageError('');
     setOcrScanning(false);
     setOcrValid(true);
+    setOcrExtractedText('');
   }, []);
 
   async function handleProofImageChange(e) {
@@ -606,6 +666,7 @@ export default function Gullak() {
     if (!file || !proofCell) return;
 
     setProofImageError('');
+    setOcrExtractedText('');
     setOcrScanning(true);
     setOcrValid(false);
     try {
@@ -628,15 +689,14 @@ export default function Gullak() {
         return;
       }
 
-      const dataUrl = await compressImageToDataUrl(file);
-      setProofImageInput(dataUrl);
-      setProofHashInput(hash);
+      const [compressedDataUrl, ocrResult] = await Promise.all([
+        compressImageToDataUrl(file),
+        validateProofImageOcr(file, proofCell.amount, actualAmountInput),
+      ]);
 
-      const ocrResult = await validateProofImageOcr(
-        dataUrl,
-        proofCell.amount,
-        actualAmountInput
-      );
+      setProofImageInput(compressedDataUrl);
+      setProofHashInput(hash);
+      setOcrExtractedText(ocrResult.extractedText || '');
       setOcrValid(ocrResult.valid);
       if (!ocrResult.valid) {
         setProofImageError(ocrResult.error);
@@ -1868,6 +1928,7 @@ export default function Gullak() {
                       setProofImageInput('');
                       setProofHashInput('');
                       setProofImageError('');
+                      setOcrExtractedText('');
                       setOcrValid(true);
                     }}
                     className="btn-danger px-2.5 py-2 text-xs"
@@ -1882,7 +1943,19 @@ export default function Gullak() {
                 </p>
               )}
               {proofImageError && (
-                <p className="mt-1.5 text-xs text-danger-light">{proofImageError}</p>
+                <div className="mt-1.5 space-y-1.5">
+                  <p className="text-xs text-danger-light">{proofImageError}</p>
+                  {ocrExtractedText !== '' && (
+                    <details className="rounded-lg border border-line bg-canvas px-3 py-2 text-xs">
+                      <summary className="cursor-pointer font-medium text-ink-muted hover:text-ink">
+                        OCR Detected Text
+                      </summary>
+                      <pre className="tabular-nums-mono mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-words text-[11px] text-ink-muted">
+                        {ocrExtractedText}
+                      </pre>
+                    </details>
+                  )}
+                </div>
               )}
               {proofImageInput && !ocrScanning && ocrValid && !proofImageError && (
                 <p className="mt-1.5 text-xs text-success-light">
