@@ -334,13 +334,31 @@ router.patch('/cell', async (req, res, next) => {
         return res.status(400).json({ error: 'actualAmount must be a non-negative number.' });
       }
 
+      const paidInCash = Boolean(body.paidInCash);
       const proofNote = typeof body.proofNote === 'string' ? body.proofNote.trim().slice(0, 500) : '';
       const proofImage = typeof body.proofImage === 'string' ? body.proofImage.trim().slice(0, 500000) : '';
       const proofHash = typeof body.proofHash === 'string' ? body.proofHash.trim().slice(0, 128) : '';
-      if (!proofNote && !proofImage) {
-        return res
-          .status(400)
-          .json({ error: 'Provide a proof note (UTR / cash note) or upload a screenshot.' });
+
+      const has12DigitUtr = /\b\d{12}\b/.test(proofNote);
+      const isDescriptiveCashNote = proofNote.length >= 5 && /[a-zA-Z]{3,}/.test(proofNote);
+
+      if (paidInCash) {
+        if (!isDescriptiveCashNote) {
+          return res.status(400).json({
+            error: 'Cash mode requires a descriptive note (at least 5 characters, e.g. "Cash note in box").',
+          });
+        }
+      } else {
+        if (!proofImage) {
+          return res.status(400).json({
+            error: 'Upload a verified payment screenshot, or enable "Paid in Cash (No UPI Receipt)".',
+          });
+        }
+        if (proofNote && !has12DigitUtr) {
+          return res.status(400).json({
+            error: 'Enter a valid 12-digit UTR or upload a verified payment screenshot.',
+          });
+        }
       }
 
       if (proofHash) {

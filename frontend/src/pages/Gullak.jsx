@@ -77,6 +77,12 @@ async function computeFileSha256(file) {
 }
 
 const UTR_EXTRACT_REGEX = /(?:utr|txn\s*id|ref(?:erence)?(?:\s*no\.?)?)[:\s-]*(\d{12})/i;
+const STRICT_UTR_REGEX = /\b\d{12}\b/;
+
+function isDescriptiveCashNote(note) {
+  const trimmed = String(note || '').trim();
+  return trimmed.length >= 5 && /[a-zA-Z]{3,}/.test(trimmed);
+}
 
 function preprocessImageForOcr(file) {
   return new Promise((resolve, reject) => {
@@ -474,6 +480,7 @@ export default function Gullak() {
   const [ocrScanning, setOcrScanning] = useState(false);
   const [ocrValid, setOcrValid] = useState(true);
   const [ocrExtractedText, setOcrExtractedText] = useState('');
+  const [paidInCash, setPaidInCash] = useState(false);
 
   // Configurator Modal state
   const [configOpen, setConfigOpen] = useState(false);
@@ -720,6 +727,7 @@ export default function Gullak() {
     setOcrScanning(false);
     setOcrValid(true);
     setOcrExtractedText('');
+    setPaidInCash(false);
   }, []);
 
   async function handleProofImageChange(e) {
@@ -781,8 +789,14 @@ export default function Gullak() {
 
     const actualNum = Number(actualAmountInput);
     if (actualAmountInput === '' || !Number.isFinite(actualNum) || actualNum < 0) return;
-    if (!proofNoteInput.trim() && !proofImageInput) return;
-    if (proofImageInput && !ocrValid) return;
+
+    const trimmedNote = proofNoteInput.trim();
+    if (paidInCash) {
+      if (!isDescriptiveCashNote(trimmedNote)) return;
+    } else {
+      if (!proofImageInput || !ocrValid) return;
+      if (trimmedNote && !STRICT_UTR_REGEX.test(trimmedNote)) return;
+    }
 
     setSaving(true);
     setError('');
@@ -791,10 +805,11 @@ export default function Gullak() {
         row: proofCell.row,
         col: proofCell.col,
         verified: true,
+        paidInCash,
         actualAmount: Math.round(actualNum),
-        proofNote: proofNoteInput.trim(),
-        proofImage: proofImageInput,
-        proofHash: proofHashInput,
+        proofNote: trimmedNote,
+        proofImage: paidInCash ? '' : proofImageInput,
+        proofHash: paidInCash ? '' : proofHashInput,
       });
       if (data?.state) setGullak(data.state);
 
@@ -1109,14 +1124,31 @@ export default function Gullak() {
       : '';
   })();
 
+  const proofNoteError = (() => {
+    const trimmed = proofNoteInput.trim();
+    if (paidInCash) {
+      if (!trimmed) return 'Enter a descriptive cash note (at least 5 characters, e.g. "Cash note in box").';
+      if (!isDescriptiveCashNote(trimmed)) {
+        return 'Cash note must be descriptive (at least 5 characters with letters, e.g. "Cash note in box").';
+      }
+      return '';
+    }
+    if (trimmed && !STRICT_UTR_REGEX.test(trimmed)) {
+      return 'Enter a valid 12-digit UTR or upload a verified payment screenshot.';
+    }
+    return '';
+  })();
+
   const proofCanSubmit =
     !ocrScanning &&
     !duplicateNoteError &&
+    !proofNoteError &&
     actualAmountInput !== '' &&
     Number.isFinite(Number(actualAmountInput)) &&
     Number(actualAmountInput) >= 0 &&
-    Boolean(proofNoteInput.trim() || proofImageInput) &&
-    (!proofImageInput || ocrValid);
+    (paidInCash
+      ? isDescriptiveCashNote(proofNoteInput.trim())
+      : Boolean(proofImageInput) && ocrValid);
 
   const proofDiff =
     proofCell && actualAmountInput !== '' && Number.isFinite(Number(actualAmountInput))
@@ -1942,12 +1974,22 @@ export default function Gullak() {
               )}
             </div>
 
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink select-none">
+              <input
+                type="checkbox"
+                checked={paidInCash}
+                onChange={(e) => setPaidInCash(e.target.checked)}
+                className="h-3.5 w-3.5 accent-white"
+              />
+              <span>Paid in Cash (No UPI Receipt)</span>
+            </label>
+
             <div>
               <label
                 htmlFor="gullak-proof-note"
                 className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
               >
-                Proof Note / UTR / Cash Note
+                {paidInCash ? 'Cash Note *' : '12-Digit UTR / UPI Ref (Optional with Screenshot)'}
               </label>
               <input
                 id="gullak-proof-note"
@@ -1955,18 +1997,26 @@ export default function Gullak() {
                 maxLength={500}
                 value={proofNoteInput}
                 onChange={(e) => setProofNoteInput(e.target.value)}
-                placeholder="e.g. UTR 432189012345 or Cash in box"
+                placeholder={
+                  paidInCash
+                    ? 'e.g. Cash note in box'
+                    : 'e.g. 008926147483 or UTR 008926147483'
+                }
                 className="field-input text-sm"
               />
-              {duplicateNoteError && (
+              {proofNoteError && (
+                <p className="mt-1 text-xs text-danger-light">{proofNoteError}</p>
+              )}
+              {!proofNoteError && duplicateNoteError && (
                 <p className="mt-1 text-xs text-danger-light">{duplicateNoteError}</p>
               )}
             </div>
 
-            <div>
-              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                Screenshot Upload (optional if note provided)
-              </span>
+            {!paidInCash && (
+              <div>
+                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                  Payment Screenshot * (OCR Verified)
+                </span>
               <div className="flex flex-wrap items-center gap-2">
                 <label className="btn-secondary cursor-pointer px-3 py-2 text-xs">
                   <ImagePlus size={14} />
@@ -2033,7 +2083,8 @@ export default function Gullak() {
                   className="mt-2 max-h-36 w-full rounded-lg border border-line bg-canvas object-contain"
                 />
               )}
-            </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
               {(proofCell.verified || proofCell.status === 'mismatch') ? (
@@ -2047,7 +2098,9 @@ export default function Gullak() {
                 </button>
               ) : (
                 <span className="text-[11px] text-ink-muted">
-                  Amount + note or screenshot required
+                  {paidInCash
+                    ? 'Descriptive cash note required'
+                    : 'OCR-verified screenshot required'}
                 </span>
               )}
 
