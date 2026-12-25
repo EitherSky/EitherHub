@@ -216,7 +216,8 @@ async function validateProofImageOcr(file, expectedAmount, actualAmount) {
     }
 
     const normalized = combinedText.toLowerCase();
-    const utrMatch = UTR_EXTRACT_REGEX.exec(combinedText);
+    const utrMatch =
+      UTR_EXTRACT_REGEX.exec(combinedText) || /\b(\d{12})\b/.exec(combinedText);
     const extractedUtr = utrMatch ? utrMatch[1] : '';
 
     const hasKeyword = PAYMENT_KEYWORDS.some((kw) => normalized.includes(kw));
@@ -241,6 +242,15 @@ async function validateProofImageOcr(file, expectedAmount, actualAmount) {
         extractedText: combinedText,
         extractedUtr,
         error: `Amount ₹${expectedAmount} not found in screenshot — Screenshot does not look like a valid payment proof for ₹${expectedAmount}.`,
+      };
+    }
+
+    if (!extractedUtr) {
+      return {
+        valid: false,
+        extractedText: combinedText,
+        extractedUtr: '',
+        error: 'Could not detect a 12-digit UTR in screenshot — upload a clearer UPI receipt',
       };
     }
 
@@ -766,9 +776,7 @@ export default function Gullak() {
       setProofImageInput(compressedDataUrl);
       setProofHashInput(hash);
       setOcrExtractedText(ocrResult.extractedText || '');
-      if (ocrResult.extractedUtr) {
-        setProofNoteInput((prev) => (prev.trim() ? prev : `UTR ${ocrResult.extractedUtr}`));
-      }
+      setProofNoteInput(ocrResult.extractedUtr ? `UTR ${ocrResult.extractedUtr}` : '');
       setOcrValid(ocrResult.valid);
       if (!ocrResult.valid) {
         setProofImageError(ocrResult.error);
@@ -794,8 +802,7 @@ export default function Gullak() {
     if (paidInCash) {
       if (!isDescriptiveCashNote(trimmedNote)) return;
     } else {
-      if (!proofImageInput || !ocrValid) return;
-      if (trimmedNote && !STRICT_UTR_REGEX.test(trimmedNote)) return;
+      if (!proofImageInput || !ocrValid || !STRICT_UTR_REGEX.test(trimmedNote)) return;
     }
 
     setSaving(true);
@@ -1133,9 +1140,6 @@ export default function Gullak() {
       }
       return '';
     }
-    if (trimmed && !STRICT_UTR_REGEX.test(trimmed)) {
-      return 'Enter a valid 12-digit UTR or upload a verified payment screenshot.';
-    }
     return '';
   })();
 
@@ -1148,7 +1152,7 @@ export default function Gullak() {
     Number(actualAmountInput) >= 0 &&
     (paidInCash
       ? isDescriptiveCashNote(proofNoteInput.trim())
-      : Boolean(proofImageInput) && ocrValid);
+      : Boolean(proofImageInput) && ocrValid && STRICT_UTR_REGEX.test(proofNoteInput.trim()));
 
   const proofDiff =
     proofCell && actualAmountInput !== '' && Number.isFinite(Number(actualAmountInput))
@@ -1978,39 +1982,65 @@ export default function Gullak() {
               <input
                 type="checkbox"
                 checked={paidInCash}
-                onChange={(e) => setPaidInCash(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setPaidInCash(checked);
+                  setProofNoteInput('');
+                  if (checked) {
+                    setProofImageError('');
+                  }
+                }}
                 className="h-3.5 w-3.5 accent-white"
               />
               <span>Paid in Cash (No UPI Receipt)</span>
             </label>
 
-            <div>
-              <label
-                htmlFor="gullak-proof-note"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
-              >
-                {paidInCash ? 'Cash Note *' : '12-Digit UTR / UPI Ref (Optional with Screenshot)'}
-              </label>
-              <input
-                id="gullak-proof-note"
-                type="text"
-                maxLength={500}
-                value={proofNoteInput}
-                onChange={(e) => setProofNoteInput(e.target.value)}
-                placeholder={
-                  paidInCash
-                    ? 'e.g. Cash note in box'
-                    : 'e.g. 008926147483 or UTR 008926147483'
-                }
-                className="field-input text-sm"
-              />
-              {proofNoteError && (
-                <p className="mt-1 text-xs text-danger-light">{proofNoteError}</p>
-              )}
-              {!proofNoteError && duplicateNoteError && (
-                <p className="mt-1 text-xs text-danger-light">{duplicateNoteError}</p>
-              )}
-            </div>
+            {paidInCash ? (
+              <div>
+                <label
+                  htmlFor="gullak-proof-note"
+                  className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+                >
+                  Cash Note *
+                </label>
+                <input
+                  id="gullak-proof-note"
+                  type="text"
+                  maxLength={500}
+                  value={proofNoteInput}
+                  onChange={(e) => setProofNoteInput(e.target.value)}
+                  placeholder="e.g. Cash note in box"
+                  className="field-input text-sm"
+                />
+                {proofNoteError && (
+                  <p className="mt-1 text-xs text-danger-light">{proofNoteError}</p>
+                )}
+                {!proofNoteError && duplicateNoteError && (
+                  <p className="mt-1 text-xs text-danger-light">{duplicateNoteError}</p>
+                )}
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="gullak-proof-note"
+                  className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+                >
+                  12-Digit UTR / UPI Ref *
+                </label>
+                <input
+                  id="gullak-proof-note"
+                  type="text"
+                  readOnly
+                  tabIndex={-1}
+                  value={proofNoteInput}
+                  placeholder="Upload screenshot to auto-detect UTR"
+                  className="field-input tabular-nums-mono cursor-not-allowed text-sm opacity-70"
+                />
+                {duplicateNoteError && (
+                  <p className="mt-1 text-xs text-danger-light">{duplicateNoteError}</p>
+                )}
+              </div>
+            )}
 
             {!paidInCash && (
               <div>

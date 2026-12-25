@@ -354,9 +354,9 @@ router.patch('/cell', async (req, res, next) => {
             error: 'Upload a verified payment screenshot, or enable "Paid in Cash (No UPI Receipt)".',
           });
         }
-        if (proofNote && !has12DigitUtr) {
+        if (!has12DigitUtr) {
           return res.status(400).json({
-            error: 'Enter a valid 12-digit UTR or upload a verified payment screenshot.',
+            error: 'Could not detect a valid 12-digit UTR in payment proof.',
           });
         }
       }
