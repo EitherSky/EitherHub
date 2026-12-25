@@ -48,13 +48,22 @@ const gullakStateSchema = new mongoose.Schema(
       type: Number,
       default: 10,
       min: 1,
-      max: 20,
+      max: 200,
     },
     cols: {
       type: Number,
       default: 7,
       min: 1,
       max: 14,
+    },
+    targetAmount: {
+      type: Number,
+      default: 20000,
+      min: 1,
+    },
+    allowedDenominations: {
+      type: [Number],
+      default: [500, 400, 300, 200, 100],
     },
     cells: {
       type: [gullakCellSchema],

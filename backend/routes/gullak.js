@@ -10,12 +10,167 @@ router.use(adminAuth);
 
 const DEFAULT_ROWS = 10;
 const DEFAULT_COLS = 7;
+const DEFAULT_TARGET = 20000;
+const DEFAULT_DENOMINATIONS = [500, 400, 300, 200, 100];
 const MAX_LOGS = 200;
 
 // 10x7 preset totaling exactly ₹20,000 (₹2,000 per row)
 // Counts: 10×500 (5000) + 15×400 (6000) + 15×300 (4500) + 15×200 (3000) + 15×100 (1500) = ₹20,000
 const ODD_ROW_PRESET = [500, 400, 300, 300, 200, 200, 100];
 const EVEN_ROW_PRESET = [500, 400, 400, 300, 200, 100, 100];
+
+function gcd(a, b) {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y) {
+    const t = y;
+    y = x % y;
+    x = t;
+  }
+  return x;
+}
+
+function generateConfiguredMatrix(targetAmount, rawDenoms) {
+  const denomsAsc = Array.from(
+    new Set(
+      rawDenoms
+        .map((d) => Math.round(Number(d)))
+        .filter((d) => Number.isFinite(d) && d > 0)
+    )
+  ).sort((a, b) => a - b);
+
+  if (denomsAsc.length === 0) {
+    return { error: 'Provide at least one positive note denomination.' };
+  }
+
+  const target = Math.round(Number(targetAmount));
+  if (!Number.isFinite(target) || target <= 0) {
+    return { error: 'targetAmount must be greater than 0.' };
+  }
+
+  const isDefaultPreset =
+    target === DEFAULT_TARGET &&
+    denomsAsc.length === DEFAULT_DENOMINATIONS.length &&
+    DEFAULT_DENOMINATIONS.every((d) => denomsAsc.includes(d));
+
+  if (isDefaultPreset) {
+    return {
+      rows: DEFAULT_ROWS,
+      cols: DEFAULT_COLS,
+      allowedDenominations: [...DEFAULT_DENOMINATIONS],
+      cells: createDefaultCells(),
+    };
+  }
+
+  const divisor = denomsAsc.reduce((acc, d) => gcd(acc, d), denomsAsc[0]);
+  if (target % divisor !== 0) {
+    return {
+      error: `Target ₹${target.toLocaleString('en-IN')} cannot be formed using denominations [${denomsAsc.join(', ')}].`,
+    };
+  }
+
+  const minDenom = denomsAsc[0];
+  const maxDenom = denomsAsc[denomsAsc.length - 1];
+  const cols = DEFAULT_COLS;
+
+  let rows = DEFAULT_ROWS;
+  let activeCount = rows * cols;
+
+  if (target < activeCount * minDenom) {
+    activeCount = Math.floor(target / minDenom);
+    if (activeCount <= 0) {
+      return {
+        error: `Target ₹${target.toLocaleString('en-IN')} is smaller than the minimum note ₹${minDenom}.`,
+      };
+    }
+    rows = Math.max(1, Math.ceil(activeCount / cols));
+  } else if (target > activeCount * maxDenom) {
+    rows = Math.ceil(target / (cols * maxDenom));
+    activeCount = rows * cols;
+  }
+
+  const amounts = Array(activeCount).fill(minDenom);
+  let remaining = target - activeCount * minDenom;
+
+  // Balanced step-up across cells so all active denominations are represented
+  let progressed = true;
+  while (remaining > 0 && progressed) {
+    progressed = false;
+    for (let i = 0; i < activeCount && remaining > 0; i += 1) {
+      const currentIdx = denomsAsc.indexOf(amounts[i]);
+      if (currentIdx >= 0 && currentIdx + 1 < denomsAsc.length) {
+        const nextVal = denomsAsc[currentIdx + 1];
+        const step = nextVal - amounts[i];
+        if (step <= remaining) {
+          amounts[i] = nextVal;
+          remaining -= step;
+          progressed = true;
+        }
+      }
+    }
+  }
+
+  // Fallback exact coin-change adjustment if remaining > 0 due to non-uniform denomination gaps
+  if (remaining > 0) {
+    const denomsDesc = [...denomsAsc].sort((a, b) => b - a);
+    const exactList = [];
+    let rem = target;
+    for (const d of denomsDesc) {
+      while (rem >= d) {
+        exactList.push(d);
+        rem -= d;
+      }
+    }
+    if (rem === 0) {
+      rows = Math.max(1, Math.ceil(exactList.length / cols));
+      const totalSlots = rows * cols;
+      const padded = Array.from({ length: totalSlots }, (_, idx) =>
+        idx < exactList.length ? exactList[idx] : 0
+      );
+      const cells = padded.map((amt, idx) => ({
+        row: Math.floor(idx / cols),
+        col: idx % cols,
+        amount: amt,
+        actualAmount: null,
+        proofNote: '',
+        proofImage: '',
+        proofHash: '',
+        status: 'pending',
+        mismatchDiff: 0,
+        verified: false,
+        completedAt: null,
+      }));
+      return {
+        rows,
+        cols,
+        allowedDenominations: [...denomsDesc],
+        cells,
+      };
+    }
+  }
+
+  const totalSlots = rows * cols;
+  const cells = Array.from({ length: totalSlots }, (_, idx) => ({
+    row: Math.floor(idx / cols),
+    col: idx % cols,
+    amount: idx < amounts.length ? amounts[idx] : 0,
+    actualAmount: null,
+    proofNote: '',
+    proofImage: '',
+    proofHash: '',
+    status: 'pending',
+    mismatchDiff: 0,
+    verified: false,
+    completedAt: null,
+  }));
+
+  return {
+    rows,
+    cols,
+    allowedDenominations: [...denomsAsc].sort((a, b) => b - a),
+    cells,
+  };
+}
 
 function createDefaultCells() {
   const cells = [];
@@ -326,6 +481,8 @@ router.post('/reset', async (req, res, next) => {
     const state = await getOrSeedState();
     state.rows = DEFAULT_ROWS;
     state.cols = DEFAULT_COLS;
+    state.targetAmount = DEFAULT_TARGET;
+    state.allowedDenominations = [...DEFAULT_DENOMINATIONS];
     state.cells = createDefaultCells();
 
     appendLog(state, {
@@ -402,6 +559,42 @@ router.post('/toggle-nag', async (req, res, next) => {
         action: state.nagEnabled ? 'nag_enabled' : 'nag_disabled',
       });
     }
+
+    state.updatedAt = new Date();
+    await state.save();
+    return res.json({ state: serializeState(state) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// POST /api/gullak/configure (admin-only)
+router.post('/configure', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const targetAmount = Number(body.targetAmount);
+    const allowedDenominations = Array.isArray(body.allowedDenominations)
+      ? body.allowedDenominations
+      : [];
+
+    const generated = generateConfiguredMatrix(targetAmount, allowedDenominations);
+    if (generated.error) {
+      return res.status(400).json({ error: generated.error });
+    }
+
+    const state = await getOrSeedState();
+    state.rows = generated.rows;
+    state.cols = generated.cols;
+    state.targetAmount = Math.round(targetAmount);
+    state.allowedDenominations = generated.allowedDenominations;
+    state.cells = generated.cells;
+
+    appendLog(state, {
+      cellKey: 'CONFIG',
+      amount: state.targetAmount,
+      action: 'configured',
+      proofNote: `Notes: ${generated.allowedDenominations.map((d) => `₹${d}`).join(', ')}`,
+    });
 
     state.updatedAt = new Date();
     await state.save();

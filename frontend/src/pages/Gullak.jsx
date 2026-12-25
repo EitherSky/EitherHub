@@ -17,16 +17,37 @@ import {
   LogOut,
   PauseCircle,
   PlayCircle,
+  Plus,
   RefreshCw,
   RotateCcw,
   Rows3,
   ShieldCheck,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { api } from '../api.js';
 
 const SESSION_KEY = 'eitherhub_admin_key';
-const DENOMINATIONS = [500, 400, 300, 200, 100];
+const STANDARD_NOTES = [50, 100, 200, 300, 400, 500, 1000];
+const PRESET_TARGETS = [
+  { label: '₹10K', value: 10000 },
+  { label: '₹20K', value: 20000 },
+  { label: '₹50K', value: 50000 },
+  { label: '₹1L', value: 100000 },
+];
+
+function formatCompactMilestone(value) {
+  const num = Number(value) || 0;
+  if (num >= 100000) {
+    const lakhs = num / 100000;
+    return `₹${Number.isInteger(lakhs) ? lakhs : Number(lakhs.toFixed(2))}L`;
+  }
+  if (num >= 1000) {
+    const k = num / 1000;
+    return `₹${Number.isInteger(k) ? k : Number(k.toFixed(1))}K`;
+  }
+  return `₹${num}`;
+}
 const PAYMENT_KEYWORDS = [
   'paid',
   'completed',
@@ -153,6 +174,8 @@ function formatActionLabel(action) {
       return 'Paused Today';
     case 'nag_resumed_today':
       return 'Resumed Today';
+    case 'configured':
+      return 'Configured';
     default:
       return action || 'Updated';
   }
@@ -332,6 +355,13 @@ export default function Gullak() {
   const [ocrScanning, setOcrScanning] = useState(false);
   const [ocrValid, setOcrValid] = useState(true);
 
+  // Configurator Modal state
+  const [configOpen, setConfigOpen] = useState(false);
+  const [configTarget, setConfigTarget] = useState('20000');
+  const [configDenoms, setConfigDenoms] = useState([500, 400, 300, 200, 100]);
+  const [customNoteInput, setCustomNoteInput] = useState('');
+  const [confirmRebuild, setConfirmRebuild] = useState(false);
+
   function flashNotice(message) {
     setNotice(message);
     setTimeout(() => setNotice((prev) => (prev === message ? '' : prev)), 2800);
@@ -494,7 +524,7 @@ export default function Gullak() {
     let verifiedCells = 0;
     let mismatchCells = 0;
     let verifiedAmount = 0;
-    const denomCounts = { 500: 0, 400: 0, 300: 0, 200: 0, 100: 0 };
+    const denomMap = {};
     const rowSums = Array(rowsCount).fill(0);
     const rowVerifiedCounts = Array(rowsCount).fill(0);
     const colSums = Array(colsCount).fill(0);
@@ -507,7 +537,10 @@ export default function Gullak() {
         grandTotal += amt;
         rowSums[r] += amt;
         colSums[c] += amt;
-        if (amt > 0) filledCells += 1;
+        if (amt > 0) {
+          filledCells += 1;
+          denomMap[amt] = (denomMap[amt] || 0) + 1;
+        }
         if (cell.status === 'mismatch') {
           mismatchCells += 1;
         }
@@ -518,11 +551,13 @@ export default function Gullak() {
         } else if (!nextCell && (cell.status === 'mismatch' || amt > 0)) {
           nextCell = cell;
         }
-        if (denomCounts[amt] !== undefined) {
-          denomCounts[amt] += 1;
-        }
       }
     }
+
+    const activeDenomList = Object.keys(denomMap)
+      .map(Number)
+      .sort((a, b) => b - a)
+      .map((denom) => ({ denom, count: denomMap[denom] }));
 
     const remainingAmount = Math.max(0, grandTotal - verifiedAmount);
     const progressPercent =
@@ -537,13 +572,19 @@ export default function Gullak() {
       verifiedAmount,
       remainingAmount,
       progressPercent,
-      denomCounts,
+      activeDenomList,
       rowSums,
       rowVerifiedCounts,
       colSums,
       nextCell,
     };
   }, [matrix, rowsCount, colsCount]);
+
+  useEffect(() => {
+    if (activeRow >= rowsCount) {
+      setActiveRow(Math.max(0, rowsCount - 1));
+    }
+  }, [activeRow, rowsCount]);
 
   const openProofModal = useCallback((cell) => {
     setProofCell(cell);
@@ -776,6 +817,65 @@ export default function Gullak() {
     }
   }
 
+  function openConfigModal() {
+    setConfigTarget(String(gullak?.targetAmount || stats.grandTotal || 20000));
+    const currentDenoms =
+      Array.isArray(gullak?.allowedDenominations) && gullak.allowedDenominations.length > 0
+        ? gullak.allowedDenominations
+        : [500, 400, 300, 200, 100];
+    setConfigDenoms([...currentDenoms].sort((a, b) => b - a));
+    setCustomNoteInput('');
+    setConfirmRebuild(false);
+    setConfigOpen(true);
+  }
+
+  function handleToggleDenom(note) {
+    setConfigDenoms((prev) => {
+      if (prev.includes(note)) {
+        if (prev.length <= 1) return prev; // keep at least 1
+        return prev.filter((d) => d !== note);
+      }
+      return [...prev, note].sort((a, b) => b - a);
+    });
+  }
+
+  function handleAddCustomNote() {
+    const val = Math.round(Number(customNoteInput));
+    if (!Number.isFinite(val) || val <= 0) return;
+    setConfigDenoms((prev) => (prev.includes(val) ? prev : [...prev, val].sort((a, b) => b - a)));
+    setCustomNoteInput('');
+  }
+
+  async function handleApplyConfigure(e) {
+    e.preventDefault();
+    const targetNum = Math.round(Number(configTarget));
+    if (!Number.isFinite(targetNum) || targetNum <= 0 || configDenoms.length === 0) return;
+
+    const hasProgress = stats.verifiedCells > 0 || stats.mismatchCells > 0;
+    if (hasProgress && !confirmRebuild) {
+      setConfirmRebuild(true);
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    try {
+      const data = await api.configureGullak(adminKeyRef.current, {
+        targetAmount: targetNum,
+        allowedDenominations: configDenoms,
+      });
+      if (data?.state) setGullak(data.state);
+      setConfigOpen(false);
+      setConfirmRebuild(false);
+      setActiveRow(0);
+      flashNotice(`Rebuilt Gullak for ${formatInr(targetNum)}.`);
+    } catch (err) {
+      if (!handleUnauthorized(err)) setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function handleExportCsv() {
     const headers = [
       'Row',
@@ -992,6 +1092,16 @@ export default function Gullak() {
 
           <button
             type="button"
+            onClick={openConfigModal}
+            disabled={!gullak}
+            className="btn-secondary px-3 py-2 text-xs"
+          >
+            <SlidersHorizontal size={14} />
+            <span>Configure</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setLogsOpen(true)}
             className="btn-secondary px-3 py-2 text-xs"
           >
@@ -1110,9 +1220,14 @@ export default function Gullak() {
           </div>
         </div>
 
-        {/* 4 Milestone Checkpoints (₹5K, ₹10K, ₹15K, ₹20K) */}
+        {/* 4 Dynamic Milestones (25%, 50%, 75%, 100%) */}
         {(() => {
-          const nextMilestone = MILESTONES.find((m) => stats.verifiedAmount < m.amount) || null;
+          const baseTarget = gullak?.targetAmount || stats.grandTotal || 20000;
+          const milestones = [0.25, 0.5, 0.75, 1].map((pct) => {
+            const amount = Math.round(baseTarget * pct);
+            return { amount, label: formatCompactMilestone(amount) };
+          });
+          const nextMilestone = milestones.find((m) => stats.verifiedAmount < m.amount) || null;
           const toNext = nextMilestone ? Math.max(0, nextMilestone.amount - stats.verifiedAmount) : 0;
           return (
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
@@ -1120,11 +1235,11 @@ export default function Gullak() {
                 <span className="mr-0.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                   Milestones:
                 </span>
-                {MILESTONES.map((milestone) => {
+                {milestones.map((milestone, idx) => {
                   const unlocked = stats.verifiedAmount >= milestone.amount;
                   return (
                     <span
-                      key={milestone.amount}
+                      key={`${milestone.amount}-${idx}`}
                       className={`tabular-nums-mono inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold ${
                         unlocked
                           ? 'border-success/45 bg-success/10 text-success-light'
@@ -1189,14 +1304,18 @@ export default function Gullak() {
             <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
               Breakdown:
             </span>
-            {DENOMINATIONS.map((denom) => (
-              <span
-                key={denom}
-                className="tabular-nums-mono rounded-md border border-line bg-canvas px-2.5 py-1 text-xs text-ink"
-              >
-                ₹{denom} <span className="text-ink-muted">× {stats.denomCounts[denom]}</span>
-              </span>
-            ))}
+            {stats.activeDenomList.length > 0 ? (
+              stats.activeDenomList.map(({ denom, count }) => (
+                <span
+                  key={denom}
+                  className="tabular-nums-mono rounded-md border border-line bg-canvas px-2.5 py-1 text-xs text-ink"
+                >
+                  ₹{denom} <span className="text-ink-muted">× {count}</span>
+                </span>
+              ))
+            ) : (
+              <span className="text-xs text-ink-muted">No active notes</span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1466,6 +1585,170 @@ export default function Gullak() {
             ))}
           </div>
         </section>
+      )}
+
+      {/* Target & Denomination Configurator Modal */}
+      {configOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setConfigOpen(false)}
+        >
+          <form
+            onSubmit={handleApplyConfigure}
+            onClick={(e) => e.stopPropagation()}
+            className="surface-panel w-full max-w-md space-y-4 p-5 sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-line pb-3">
+              <div>
+                <h2 className="text-base font-bold text-ink">
+                  Target &amp; Denomination Configurator
+                </h2>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Set your Gullak goal and choose which notes to generate.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfigOpen(false)}
+                aria-label="Close configurator"
+                className="rounded-lg border border-line bg-canvas p-1.5 text-ink-muted hover:bg-elevated hover:text-ink"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="gullak-config-target"
+                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+              >
+                Target Amount (₹)
+              </label>
+              <input
+                id="gullak-config-target"
+                type="number"
+                min={1}
+                required
+                value={configTarget}
+                onChange={(e) => {
+                  setConfigTarget(e.target.value);
+                  setConfirmRebuild(false);
+                }}
+                className="field-input tabular-nums-mono text-base font-bold"
+              />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {PRESET_TARGETS.map((preset) => (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => {
+                      setConfigTarget(String(preset.value));
+                      setConfirmRebuild(false);
+                    }}
+                    className={`tabular-nums-mono rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      Number(configTarget) === preset.value
+                        ? 'border-accent bg-accent text-canvas'
+                        : 'border-line bg-canvas text-ink-muted hover:bg-elevated hover:text-ink'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Notes / Denominations
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {Array.from(new Set([...STANDARD_NOTES, ...configDenoms]))
+                  .sort((a, b) => a - b)
+                  .map((note) => {
+                    const active = configDenoms.includes(note);
+                    return (
+                      <button
+                        key={note}
+                        type="button"
+                        onClick={() => handleToggleDenom(note)}
+                        className={`tabular-nums-mono rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                          active
+                            ? 'border-accent bg-accent text-canvas'
+                            : 'border-line bg-canvas text-ink-muted hover:bg-elevated hover:text-ink'
+                        }`}
+                      >
+                        ₹{note}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="gullak-custom-note"
+                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+              >
+                Add Custom Note
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="gullak-custom-note"
+                  type="number"
+                  min={1}
+                  value={customNoteInput}
+                  onChange={(e) => setCustomNoteInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCustomNote();
+                    }
+                  }}
+                  placeholder="e.g. 150 or 250"
+                  className="field-input tabular-nums-mono py-2 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCustomNote}
+                  disabled={!customNoteInput || Number(customNoteInput) <= 0}
+                  className="btn-secondary shrink-0 px-3 py-2 text-xs"
+                >
+                  <Plus size={14} />
+                  <span>Add</span>
+                </button>
+              </div>
+            </div>
+
+            {confirmRebuild && (
+              <div className="rounded-lg border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs text-danger-light">
+                You have {stats.verifiedCells} verified and {stats.mismatchCells} mismatched cells.
+                Rebuilding will reset all cell states. Click &ldquo;Confirm Rebuild&rdquo; to continue.
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
+              <button
+                type="button"
+                onClick={() => setConfigOpen(false)}
+                disabled={saving}
+                className="btn-secondary px-3.5 py-2 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving || !configTarget || Number(configTarget) <= 0 || configDenoms.length === 0}
+                className={confirmRebuild ? 'btn-danger px-4 py-2 text-xs' : 'btn-primary px-4 py-2 text-xs'}
+              >
+                {saving
+                  ? 'Rebuilding…'
+                  : confirmRebuild
+                  ? 'Confirm Rebuild'
+                  : 'Apply & Rebuild Matrix'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Payment Proof Modal */}

@@ -216,6 +216,13 @@ export const api = {
       headers: adminHeaders(adminKey),
       body: JSON.stringify(payload),
     }),
+
+  configureGullak: (adminKey, payload) =>
+    request('/api/gullak/configure', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
 };
 
 export default api;
