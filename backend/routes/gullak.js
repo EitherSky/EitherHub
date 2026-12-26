@@ -1,5 +1,8 @@
+const crypto = require('crypto');
 const express = require('express');
+const mongoose = require('mongoose');
 const GullakState = require('../models/GullakState');
+const GullakProof = require('../models/GullakProof');
 const adminAuth = require('../middleware/adminAuth');
 const { getIstDateKey, sendTestGullakReminder } = require('../jobs/gullakNag');
 
@@ -133,7 +136,9 @@ function generateConfiguredMatrix(targetAmount, rawDenoms) {
         amount: amt,
         actualAmount: null,
         proofNote: '',
-        proofImage: '',
+        utr: '',
+        proofId: null,
+        hasProofImage: false,
         proofHash: '',
         status: 'pending',
         mismatchDiff: 0,
@@ -183,7 +188,9 @@ function createDefaultCells() {
         amount: rowAmounts[c],
         actualAmount: null,
         proofNote: '',
-        proofImage: '',
+        utr: '',
+        proofId: null,
+        hasProofImage: false,
         proofHash: '',
         status: 'pending',
         mismatchDiff: 0,
@@ -195,9 +202,78 @@ function createDefaultCells() {
   return cells;
 }
 
+const DATA_IMAGE_REGEX = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
+const MIN_PROOF_IMAGE_BYTES = 1024;
+const MAX_PROOF_IMAGE_BYTES = 750000;
+
+function validateAndHashProofImage(rawImage) {
+  if (typeof rawImage !== 'string') {
+    return { valid: false, error: 'proofImage must be a base64 image data URL.' };
+  }
+  const trimmed = rawImage.trim();
+  const match = DATA_IMAGE_REGEX.exec(trimmed);
+  if (!match) {
+    return {
+      valid: false,
+      error: 'proofImage must be a valid data:image/(png|jpeg|jpg|webp);base64,... string.',
+    };
+  }
+
+  const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  const base64Body = match[2].replace(/\s+/g, '');
+  const buffer = Buffer.from(base64Body, 'base64');
+
+  if (buffer.length < MIN_PROOF_IMAGE_BYTES) {
+    return {
+      valid: false,
+      error: 'Uploaded proofImage is too small or invalid to be a real payment screenshot.',
+    };
+  }
+  if (buffer.length > MAX_PROOF_IMAGE_BYTES) {
+    return {
+      valid: false,
+      error: 'Uploaded proofImage exceeds maximum allowed size (750 KB).',
+    };
+  }
+
+  const proofHash = crypto.createHash('sha256').update(buffer).digest('hex');
+  return {
+    valid: true,
+    mimeType,
+    proofHash,
+    imageData: `data:${mimeType};base64,${base64Body}`,
+  };
+}
+
+function extractAndValidateUtr(proofNote) {
+  const match = /\b(\d{12})\b/.exec(String(proofNote || ''));
+  if (!match) {
+    return { valid: false, error: 'Could not detect a valid 12-digit UTR in payment proof.' };
+  }
+  const utr = match[1];
+  if (/^(\d)\1{11}$/.test(utr)) {
+    return { valid: false, error: 'Invalid 12-digit UTR (repeated digits are not allowed).' };
+  }
+  if ('01234567890123456789'.includes(utr) || '98765432109876543210'.includes(utr)) {
+    return { valid: false, error: 'Invalid 12-digit UTR (sequential pattern is not allowed).' };
+  }
+  return { valid: true, utr };
+}
+
 function appendLog(
   state,
-  { cellKey, amount, actualAmount = null, mismatchDiff = 0, action, proofNote = '', proofImage = '' }
+  {
+    cellKey,
+    amount,
+    actualAmount = null,
+    mismatchDiff = 0,
+    action,
+    proofNote = '',
+    utr = '',
+    proofId = null,
+    hasProofImage = false,
+    proofHash = '',
+  }
 ) {
   const entry = {
     cellKey,
@@ -206,7 +282,10 @@ function appendLog(
     mismatchDiff: Number(mismatchDiff) || 0,
     action,
     proofNote: String(proofNote || '').trim().slice(0, 500),
-    proofImage: String(proofImage || '').slice(0, 500000),
+    utr: String(utr || '').trim().slice(0, 32),
+    proofId: proofId || null,
+    hasProofImage: Boolean(hasProofImage),
+    proofHash: String(proofHash || '').trim().slice(0, 128),
     timestamp: new Date(),
   };
   state.logs = [entry, ...(state.logs || [])].slice(0, MAX_LOGS);
@@ -292,7 +371,9 @@ router.patch('/cell', async (req, res, next) => {
         amount: 0,
         actualAmount: null,
         proofNote: '',
-        proofImage: '',
+        utr: '',
+        proofId: null,
+        hasProofImage: false,
         proofHash: '',
         status: 'pending',
         mismatchDiff: 0,
@@ -336,11 +417,10 @@ router.patch('/cell', async (req, res, next) => {
 
       const paidInCash = Boolean(body.paidInCash);
       const proofNote = typeof body.proofNote === 'string' ? body.proofNote.trim().slice(0, 500) : '';
-      const proofImage = typeof body.proofImage === 'string' ? body.proofImage.trim().slice(0, 500000) : '';
-      const proofHash = typeof body.proofHash === 'string' ? body.proofHash.trim().slice(0, 128) : '';
-
-      const has12DigitUtr = /\b\d{12}\b/.test(proofNote);
       const isDescriptiveCashNote = proofNote.length >= 5 && /[a-zA-Z]{3,}/.test(proofNote);
+
+      let validatedImage = null;
+      let validatedUtr = '';
 
       if (paidInCash) {
         if (!isDescriptiveCashNote) {
@@ -349,28 +429,65 @@ router.patch('/cell', async (req, res, next) => {
           });
         }
       } else {
-        if (!proofImage) {
-          return res.status(400).json({
-            error: 'Upload a verified payment screenshot, or enable "Paid in Cash (No UPI Receipt)".',
-          });
+        const imgCheck = validateAndHashProofImage(body.proofImage);
+        if (!imgCheck.valid) {
+          return res.status(400).json({ error: imgCheck.error });
         }
-        if (!has12DigitUtr) {
-          return res.status(400).json({
-            error: 'Could not detect a valid 12-digit UTR in payment proof.',
-          });
-        }
-      }
+        validatedImage = imgCheck;
 
-      if (proofHash) {
+        const utrCheck = extractAndValidateUtr(proofNote);
+        if (!utrCheck.valid) {
+          return res.status(400).json({ error: utrCheck.error });
+        }
+        validatedUtr = utrCheck.utr;
+
+        // Check duplicate proofHash against other cells and GullakProof collection
         const dupImageCell = state.cells.find(
           (item) =>
             (item.row !== row || item.col !== col) &&
             item.proofHash &&
-            item.proofHash === proofHash
+            item.proofHash === validatedImage.proofHash
         );
         if (dupImageCell) {
           return res.status(400).json({
             error: `Duplicate screenshot already used on R${dupImageCell.row + 1}:C${dupImageCell.col + 1}.`,
+          });
+        }
+
+        const dupProofDoc = await GullakProof.findOne({
+          proofHash: validatedImage.proofHash,
+          cellKey: { $ne: cellKey },
+        })
+          .select('cellKey')
+          .lean();
+        if (dupProofDoc) {
+          return res.status(400).json({
+            error: `Duplicate screenshot already used on ${dupProofDoc.cellKey}.`,
+          });
+        }
+
+        // Check duplicate UTR against other cells and GullakProof collection
+        const dupUtrCell = state.cells.find(
+          (item) =>
+            (item.row !== row || item.col !== col) &&
+            ((item.utr && item.utr === validatedUtr) ||
+              (item.proofNote && item.proofNote.includes(validatedUtr)))
+        );
+        if (dupUtrCell) {
+          return res.status(400).json({
+            error: `Duplicate UTR ${validatedUtr} already used on R${dupUtrCell.row + 1}:C${dupUtrCell.col + 1}.`,
+          });
+        }
+
+        const dupUtrDoc = await GullakProof.findOne({
+          utr: validatedUtr,
+          cellKey: { $ne: cellKey },
+        })
+          .select('cellKey')
+          .lean();
+        if (dupUtrDoc) {
+          return res.status(400).json({
+            error: `Duplicate UTR ${validatedUtr} already used on ${dupUtrDoc.cellKey}.`,
           });
         }
       }
@@ -390,14 +507,31 @@ router.patch('/cell', async (req, res, next) => {
         }
       }
 
+      let savedProofId = null;
+      if (validatedImage) {
+        await GullakProof.deleteMany({ cellKey });
+        const createdProof = await GullakProof.create({
+          cellKey,
+          proofHash: validatedImage.proofHash,
+          utr: validatedUtr,
+          mimeType: validatedImage.mimeType,
+          imageData: validatedImage.imageData,
+        });
+        savedProofId = createdProof._id;
+      } else if (cell.proofId) {
+        await GullakProof.deleteMany({ _id: cell.proofId });
+      }
+
       const expectedAmount = Number(cell.amount) || 0;
       const roundedActual = Math.round(actualAmount);
       const diff = roundedActual - expectedAmount;
 
       cell.actualAmount = roundedActual;
       cell.proofNote = proofNote;
-      cell.proofImage = proofImage;
-      cell.proofHash = proofHash;
+      cell.utr = validatedUtr;
+      cell.proofId = savedProofId;
+      cell.hasProofImage = Boolean(savedProofId);
+      cell.proofHash = validatedImage ? validatedImage.proofHash : '';
       cell.mismatchDiff = diff;
 
       if (diff === 0) {
@@ -411,7 +545,10 @@ router.patch('/cell', async (req, res, next) => {
           mismatchDiff: 0,
           action: 'verified',
           proofNote,
-          proofImage,
+          utr: validatedUtr,
+          proofId: savedProofId,
+          hasProofImage: Boolean(savedProofId),
+          proofHash: cell.proofHash,
         });
       } else {
         cell.verified = false;
@@ -424,17 +561,27 @@ router.patch('/cell', async (req, res, next) => {
           mismatchDiff: diff,
           action: 'mismatch',
           proofNote,
-          proofImage,
+          utr: validatedUtr,
+          proofId: savedProofId,
+          hasProofImage: Boolean(savedProofId),
+          proofHash: cell.proofHash,
         });
       }
       changed = true;
     } else if (body.verified === false) {
+      if (cell.proofId) {
+        await GullakProof.deleteMany({ _id: cell.proofId });
+      }
+      await GullakProof.deleteMany({ cellKey });
+
       cell.verified = false;
       cell.status = 'pending';
       cell.actualAmount = null;
       cell.mismatchDiff = 0;
       cell.proofNote = '';
-      cell.proofImage = '';
+      cell.utr = '';
+      cell.proofId = null;
+      cell.hasProofImage = false;
       cell.proofHash = '';
       cell.completedAt = null;
       appendLog(state, {
@@ -496,6 +643,7 @@ router.post('/check-all', async (req, res, next) => {
 // POST /api/gullak/reset (admin-only)
 router.post('/reset', async (req, res, next) => {
   try {
+    await GullakProof.deleteMany({});
     const state = await getOrSeedState();
     state.rows = DEFAULT_ROWS;
     state.cols = DEFAULT_COLS;
@@ -520,12 +668,15 @@ router.post('/reset', async (req, res, next) => {
 // POST /api/gullak/clear (admin-only)
 router.post('/clear', async (req, res, next) => {
   try {
+    await GullakProof.deleteMany({});
     const state = await getOrSeedState();
     for (const cell of state.cells) {
       cell.amount = 0;
       cell.actualAmount = null;
       cell.proofNote = '';
-      cell.proofImage = '';
+      cell.utr = '';
+      cell.proofId = null;
+      cell.hasProofImage = false;
       cell.proofHash = '';
       cell.status = 'pending';
       cell.mismatchDiff = 0;
@@ -600,6 +751,7 @@ router.post('/configure', async (req, res, next) => {
       return res.status(400).json({ error: generated.error });
     }
 
+    await GullakProof.deleteMany({});
     const state = await getOrSeedState();
     state.rows = generated.rows;
     state.cols = generated.cols;
@@ -637,6 +789,34 @@ function extractReminderSettings(state) {
     lastNagAt: state.lastNagAt || null,
   };
 }
+
+// GET /api/gullak/proof/:idOrKey (admin-only) — fetch stored proof image on demand
+router.get('/proof/:idOrKey', async (req, res, next) => {
+  try {
+    const rawParam = String(req.params.idOrKey || '').trim();
+    if (!rawParam) {
+      return res.status(400).json({ error: 'Proof ID or cell key is required.' });
+    }
+
+    let proof = null;
+    if (mongoose.isValidObjectId(rawParam)) {
+      proof = await GullakProof.findById(rawParam).lean();
+    } else {
+      const normalizedKey = rawParam.toUpperCase().replace(/^(R\d+)C(\d+)$/, '$1:$2');
+      proof = await GullakProof.findOne({ cellKey: normalizedKey })
+        .sort({ createdAt: -1 })
+        .lean();
+    }
+
+    if (!proof) {
+      return res.status(404).json({ error: 'Proof screenshot not found.' });
+    }
+
+    return res.json({ proof });
+  } catch (err) {
+    return next(err);
+  }
+});
 
 // GET /api/gullak/settings (admin-only)
 router.get('/settings', async (req, res, next) => {

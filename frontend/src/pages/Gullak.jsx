@@ -84,6 +84,13 @@ function isDescriptiveCashNote(note) {
   return trimmed.length >= 5 && /[a-zA-Z]{3,}/.test(trimmed);
 }
 
+function isValidUtrDigits(utr) {
+  if (!/^\d{12}$/.test(utr)) return false;
+  if (/^(\d)\1{11}$/.test(utr)) return false;
+  if ('01234567890123456789'.includes(utr) || '98765432109876543210'.includes(utr)) return false;
+  return true;
+}
+
 function preprocessImageForOcr(file) {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
@@ -218,7 +225,8 @@ async function validateProofImageOcr(file, expectedAmount, actualAmount) {
     const normalized = combinedText.toLowerCase();
     const utrMatch =
       UTR_EXTRACT_REGEX.exec(combinedText) || /\b(\d{12})\b/.exec(combinedText);
-    const extractedUtr = utrMatch ? utrMatch[1] : '';
+    const candidateUtr = utrMatch ? utrMatch[1] : '';
+    const extractedUtr = isValidUtrDigits(candidateUtr) ? candidateUtr : '';
 
     const hasKeyword = PAYMENT_KEYWORDS.some((kw) => normalized.includes(kw));
     if (!hasKeyword) {
@@ -491,6 +499,8 @@ export default function Gullak() {
   const [ocrValid, setOcrValid] = useState(true);
   const [ocrExtractedText, setOcrExtractedText] = useState('');
   const [paidInCash, setPaidInCash] = useState(false);
+  const [proofCache, setProofCache] = useState({});
+  const [loadingProofKey, setLoadingProofKey] = useState('');
 
   // Configurator Modal state
   const [configOpen, setConfigOpen] = useState(false);
@@ -641,6 +651,9 @@ export default function Gullak() {
                 ? null
                 : Number(cell.actualAmount),
             proofNote: cell.proofNote || '',
+            utr: cell.utr || '',
+            proofId: cell.proofId || null,
+            hasProofImage: Boolean(cell.hasProofImage || cell.proofId || cell.proofImage),
             proofImage: cell.proofImage || '',
             proofHash: cell.proofHash || '',
             status: cell.status || (cell.verified ? 'verified' : 'pending'),
@@ -723,22 +736,58 @@ export default function Gullak() {
     }
   }, [activeRow, rowsCount]);
 
-  const openProofModal = useCallback((cell) => {
-    setProofCell(cell);
-    setActualAmountInput(
-      cell.actualAmount !== null && cell.actualAmount !== undefined
-        ? String(cell.actualAmount)
-        : String(cell.amount ?? 0)
-    );
-    setProofNoteInput(cell.proofNote || '');
-    setProofImageInput(cell.proofImage || '');
-    setProofHashInput(cell.proofHash || '');
-    setProofImageError('');
-    setOcrScanning(false);
-    setOcrValid(true);
-    setOcrExtractedText('');
-    setPaidInCash(false);
-  }, []);
+  const fetchProofImage = useCallback(
+    async (idOrKey) => {
+      if (!idOrKey) return '';
+      if (proofCache[idOrKey]) return proofCache[idOrKey];
+      setLoadingProofKey(idOrKey);
+      try {
+        const data = await api.getGullakProof(adminKeyRef.current, idOrKey);
+        const img = data?.proof?.imageData || '';
+        if (img) {
+          setProofCache((prev) => ({ ...prev, [idOrKey]: img }));
+        }
+        return img;
+      } catch (err) {
+        if (!handleUnauthorized(err)) {
+          setError(err.message);
+        }
+        return '';
+      } finally {
+        setLoadingProofKey((prev) => (prev === idOrKey ? '' : prev));
+      }
+    },
+    [proofCache, handleUnauthorized]
+  );
+
+  const openProofModal = useCallback(
+    async (cell) => {
+      setProofCell(cell);
+      setActualAmountInput(
+        cell.actualAmount !== null && cell.actualAmount !== undefined
+          ? String(cell.actualAmount)
+          : String(cell.amount ?? 0)
+      );
+      setProofNoteInput(cell.proofNote || '');
+      const cacheKey = cell.proofId || (cell.hasProofImage ? `R${cell.row + 1}:C${cell.col + 1}` : '');
+      const initialImg = cell.proofImage || (cacheKey ? proofCache[cacheKey] || '' : '');
+      setProofImageInput(initialImg);
+      setProofHashInput(cell.proofHash || '');
+      setProofImageError('');
+      setOcrScanning(false);
+      setOcrValid(true);
+      setOcrExtractedText('');
+      setPaidInCash(false);
+
+      if (!initialImg && cacheKey) {
+        const fetched = await fetchProofImage(cacheKey);
+        if (fetched) {
+          setProofImageInput(fetched);
+        }
+      }
+    },
+    [proofCache, fetchProofImage]
+  );
 
   async function handleProofImageChange(e) {
     const file = e.target.files?.[0];
@@ -2230,21 +2279,47 @@ export default function Gullak() {
                         </p>
                       )}
 
-                      {log.proofImage && (
-                        <a
-                          href={log.proofImage}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="block"
-                          title="Open proof screenshot"
-                        >
-                          <img
-                            src={log.proofImage}
-                            alt={`Proof for ${log.cellKey}`}
-                            className="max-h-28 rounded border border-line bg-canvas object-contain"
-                          />
-                        </a>
-                      )}
+                      {(() => {
+                        const proofLookupKey =
+                          log.proofId || (log.hasProofImage ? log.cellKey : '');
+                        const resolvedImg =
+                          log.proofImage || (proofLookupKey ? proofCache[proofLookupKey] : '');
+
+                        if (resolvedImg) {
+                          return (
+                            <a
+                              href={resolvedImg}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="block"
+                              title="Open proof screenshot"
+                            >
+                              <img
+                                src={resolvedImg}
+                                alt={`Proof for ${log.cellKey}`}
+                                className="max-h-28 rounded border border-line bg-canvas object-contain"
+                              />
+                            </a>
+                          );
+                        }
+
+                        if (proofLookupKey) {
+                          const isFetching = loadingProofKey === proofLookupKey;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => fetchProofImage(proofLookupKey)}
+                              disabled={isFetching}
+                              className="btn-secondary px-2.5 py-1 text-[11px]"
+                            >
+                              <ImagePlus size={12} />
+                              <span>{isFetching ? 'Loading…' : 'View Screenshot'}</span>
+                            </button>
+                          );
+                        }
+
+                        return null;
+                      })()}
                     </div>
                   ))}
                 </div>

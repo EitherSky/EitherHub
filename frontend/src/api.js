@@ -94,9 +94,10 @@ export const api = {
 
   getSmmServices: () => request('/api/smm/services'),
 
-  createSmmOrder: (payload) =>
+  createSmmOrder: (adminKey, payload) =>
     request('/api/smm/order', {
       method: 'POST',
+      headers: adminHeaders(adminKey),
       body: JSON.stringify(payload),
     }),
 
@@ -241,6 +242,11 @@ export const api = {
       method: 'POST',
       headers: adminHeaders(adminKey),
       body: JSON.stringify(payload),
+    }),
+
+  getGullakProof: (adminKey, idOrKey) =>
+    request(`/api/gullak/proof/${encodeURIComponent(idOrKey)}`, {
+      headers: adminHeaders(adminKey),
     }),
 };
 

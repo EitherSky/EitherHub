@@ -529,8 +529,8 @@ router.get('/services', async (req, res, next) => {
   }
 });
 
-// POST /api/smm/order (validated + rate-limited per IP)
-router.post('/order', async (req, res, next) => {
+// POST /api/smm/order (admin-only, validated + rate-limited per IP)
+router.post('/order', adminAuth, async (req, res, next) => {
   try {
     if (!checkOrderRateLimit(req.ip)) {
       return res.status(429).json({
