@@ -97,14 +97,21 @@ function buildReminderContent(cells, isTest = false, options = {}) {
     const earliestOverdue = cells
       .filter(
         (cell) =>
-          cell.dateStr && cell.dateStr <= todayKey && !cell.verified && Number(cell.amount) > 0
+          cell.dateStr && cell.dateStr < todayKey && !cell.verified && Number(cell.amount) > 0
       )
       .sort((a, b) => a.dateStr.localeCompare(b.dateStr))[0];
-    pendingCell =
-      todayPending ||
-      earliestOverdue ||
-      cells.find((cell) => !cell.verified && Number(cell.amount) > 0) ||
-      cells.find((cell) => !cell.verified);
+    if (isTest) {
+      pendingCell =
+        todayPending ||
+        earliestOverdue ||
+        cells.find((cell) => !cell.verified && Number(cell.amount) > 0) ||
+        cells.find((cell) => !cell.verified);
+    } else {
+      pendingCell = todayPending || earliestOverdue || null;
+      if (!pendingCell) {
+        return null;
+      }
+    }
   } else {
     pendingCell =
       cells.find((cell) => !cell.verified && Number(cell.amount) > 0) ||
@@ -153,9 +160,17 @@ async function runGullakNagCheck() {
   if (!webhookUrl) return;
   if (state.nagEnabled === false) return;
 
-  const { dateKey, minutesOfDay } = getIstParts();
-  if (state.nagPausedDate === dateKey) return;
+  const now = new Date();
+  const todayIst = getIstDateKey(now);
+  const { minutesOfDay } = getIstParts(now);
+  if (state.nagPausedDate === todayIst) return;
   if (!isWithinNagWindow(minutesOfDay, state.nagStartTime, state.nagEndTime)) return;
+
+  const mode = state.mode === 'challenge365' ? 'challenge365' : 'matrix';
+  if (mode === 'challenge365' && state.challengeStartDate && todayIst < state.challengeStartDate) {
+    console.log(`[Gullak Nag] Challenge starts on ${state.challengeStartDate}, skipping reminder.`);
+    return;
+  }
 
   const envInterval = Number(process.env.GULLAK_PING_INTERVAL_MIN);
   const configuredInterval = Number(state.nagIntervalMinutes);
@@ -180,20 +195,28 @@ async function runGullakNagCheck() {
       cell.verified &&
       cell.status === 'verified' &&
       cell.completedAt &&
-      getIstDateKey(new Date(cell.completedAt)) === dateKey
+      getIstDateKey(new Date(cell.completedAt)) === todayIst
   );
 
   // Stop pinging only when there are NO mismatches AND today has a verified cell
   if (!mismatchCell && verifiedToday) return;
-  if (!mismatchCell && !cells.some((c) => !c.verified)) return;
+  if (mode === 'challenge365') {
+    const hasPendingDue = cells.some(
+      (c) => c.dateStr && c.dateStr <= todayIst && !c.verified && Number(c.amount) > 0
+    );
+    if (!mismatchCell && !hasPendingDue) return;
+  } else if (!mismatchCell && !cells.some((c) => !c.verified)) {
+    return;
+  }
 
   const content = buildReminderContent(cells, false, {
-    mode: state.mode || 'matrix',
-    todayKey: dateKey,
+    mode,
+    todayKey: todayIst,
     discordUserId: state.discordUserId || process.env.DISCORD_USER_ID || '',
     mentionMode: state.mentionMode || 'user',
     nagMessageTemplate: state.nagMessageTemplate || DEFAULT_NAG_TEMPLATE,
   });
+  if (!content) return;
 
   try {
     await sendDiscordWebhook(webhookUrl, content);
