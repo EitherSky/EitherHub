@@ -6,6 +6,8 @@ const IST_OFFSET_MS = 330 * 60 * 1000;
 const DEFAULT_START_MIN = 21 * 60; // 21:00 IST
 const DEFAULT_END_MIN = 22 * 60 + 30; // 22:30 IST
 const GULLAK_URL = 'https://eitherhub.vercel.app/gullak';
+const DEFAULT_NAG_TEMPLATE =
+  "🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **{cell}** (₹{amount})\nVerify now: {url}";
 
 function getIstParts(date = new Date()) {
   const ist = new Date(date.getTime() + IST_OFFSET_MS);
@@ -34,11 +36,20 @@ function isWithinNagWindow(minutesOfDay, startTime, endTime) {
   return minutesOfDay >= startMin || minutesOfDay <= endMin;
 }
 
+function renderReminderTemplate(template, { cell, amount, url }) {
+  const raw = String(template || '').trim() || DEFAULT_NAG_TEMPLATE;
+  return raw
+    .replace(/\{cell\}/gi, cell)
+    .replace(/\{amount\}/gi, amount)
+    .replace(/\{url\}/gi, url);
+}
+
 function buildReminderContent(cells, isTest = false, options = {}) {
   const userId = String(options.discordUserId || '').trim();
   const mentionMode = options.mentionMode === 'everyone' ? 'everyone' : 'user';
   const mentionPrefix =
     mentionMode === 'everyone' ? '@everyone ' : userId ? `<@${userId}> ` : '';
+  const testPrefix = isTest ? '[TEST] ' : '';
 
   const mismatchCell = cells.find((cell) => cell.status === 'mismatch');
   if (mismatchCell) {
@@ -50,7 +61,7 @@ function buildReminderContent(cells, isTest = false, options = {}) {
       diff < 0
         ? `Short ₹${Math.abs(diff).toLocaleString('en-IN')}`
         : `Extra ₹${diff.toLocaleString('en-IN')}`;
-    return `${mentionPrefix}${isTest ? '🧪 **[TEST]** ' : ''}⚠️ **Gullak Mismatch Alert** — Mismatch on **${key}** — Expected ₹${expected.toLocaleString(
+    return `${mentionPrefix}${testPrefix}⚠️ **Gullak Mismatch Alert** — Mismatch on **${key}** — Expected ₹${expected.toLocaleString(
       'en-IN'
     )}, Paid ₹${paid.toLocaleString('en-IN')} (**${diffText}**)\nResolve now: ${GULLAK_URL}`;
   }
@@ -60,14 +71,18 @@ function buildReminderContent(cells, isTest = false, options = {}) {
     cells.find((cell) => !cell.verified);
 
   if (!pendingCell) {
-    return `${mentionPrefix}${isTest ? '🧪 **[TEST]** ' : ''}✅ **Digital Gullak** — All cells are verified!\nView matrix: ${GULLAK_URL}`;
+    return `${mentionPrefix}${testPrefix}✅ **Digital Gullak** — All cells are verified!\nView matrix: ${GULLAK_URL}`;
   }
 
   const cellKey = `R${pendingCell.row + 1}:C${pendingCell.col + 1}`;
-  const pendingAmount = Number(pendingCell.amount) || 0;
-  return `${mentionPrefix}${isTest ? '🧪 **[TEST]** ' : ''}🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **${cellKey}** (**₹${pendingAmount.toLocaleString(
-    'en-IN'
-  )}**)\nVerify now: ${GULLAK_URL}`;
+  const formattedAmount = (Number(pendingCell.amount) || 0).toLocaleString('en-IN');
+  const body = renderReminderTemplate(options.nagMessageTemplate, {
+    cell: cellKey,
+    amount: formattedAmount,
+    url: GULLAK_URL,
+  });
+
+  return `${mentionPrefix}${testPrefix}${body}`;
 }
 
 async function sendDiscordWebhook(webhookUrl, content) {
@@ -133,6 +148,7 @@ async function runGullakNagCheck() {
   const content = buildReminderContent(cells, false, {
     discordUserId: state.discordUserId || process.env.DISCORD_USER_ID || '',
     mentionMode: state.mentionMode || 'user',
+    nagMessageTemplate: state.nagMessageTemplate || DEFAULT_NAG_TEMPLATE,
   });
 
   try {
@@ -147,7 +163,8 @@ async function runGullakNagCheck() {
 async function sendTestGullakReminder(
   state,
   overrideWebhookUrl = '',
-  overrideUserId = ''
+  overrideUserId = '',
+  overrideTemplate = ''
 ) {
   const webhookUrl = (
     overrideWebhookUrl ||
@@ -172,6 +189,7 @@ async function sendTestGullakReminder(
   const content = buildReminderContent(cells, true, {
     discordUserId,
     mentionMode: state?.mentionMode || 'user',
+    nagMessageTemplate: overrideTemplate || state?.nagMessageTemplate || DEFAULT_NAG_TEMPLATE,
   });
   await sendDiscordWebhook(webhookUrl, content);
 }
@@ -199,6 +217,7 @@ function startGullakNagJob() {
 }
 
 module.exports = {
+  DEFAULT_NAG_TEMPLATE,
   getIstDateKey,
   runGullakNagCheck,
   sendTestGullakReminder,

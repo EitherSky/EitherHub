@@ -4,7 +4,11 @@ const mongoose = require('mongoose');
 const GullakState = require('../models/GullakState');
 const GullakProof = require('../models/GullakProof');
 const adminAuth = require('../middleware/adminAuth');
-const { getIstDateKey, sendTestGullakReminder } = require('../jobs/gullakNag');
+const {
+  DEFAULT_NAG_TEMPLATE,
+  getIstDateKey,
+  sendTestGullakReminder,
+} = require('../jobs/gullakNag');
 
 const router = express.Router();
 
@@ -818,6 +822,7 @@ function extractReminderSettings(state) {
     nagStartTime: state.nagStartTime || '21:00',
     nagEndTime: state.nagEndTime || '22:30',
     nagIntervalMinutes: Number(state.nagIntervalMinutes) || 5,
+    nagMessageTemplate: state.nagMessageTemplate || DEFAULT_NAG_TEMPLATE,
     pausedToday: state.nagPausedDate === todayKey,
     lastNagAt: state.lastNagAt || null,
   };
@@ -922,6 +927,14 @@ router.put('/settings', async (req, res, next) => {
       state.nagIntervalMinutes = Math.floor(interval);
     }
 
+    if (body.nagMessageTemplate !== undefined) {
+      const tpl =
+        typeof body.nagMessageTemplate === 'string'
+          ? body.nagMessageTemplate.trim().slice(0, 1000)
+          : '';
+      state.nagMessageTemplate = tpl || DEFAULT_NAG_TEMPLATE;
+    }
+
     appendLog(state, {
       cellKey: 'SETTINGS',
       amount: 0,
@@ -953,7 +966,11 @@ router.post('/test-reminder', async (req, res, next) => {
     }
     const overrideUserId =
       typeof req.body?.discordUserId === 'string' ? req.body.discordUserId.trim() : '';
-    await sendTestGullakReminder(state, overrideUrl, overrideUserId);
+    const overrideTemplate =
+      typeof req.body?.nagMessageTemplate === 'string'
+        ? req.body.nagMessageTemplate.trim().slice(0, 1000)
+        : '';
+    await sendTestGullakReminder(state, overrideUrl, overrideUserId, overrideTemplate);
     return res.json({ sent: true });
   } catch (err) {
     return next(err);

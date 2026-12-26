@@ -20,6 +20,8 @@ import { api } from '../api.js';
 import { useDataCache } from '../context/DataCacheContext.jsx';
 
 const SESSION_KEY = 'eitherhub_admin_key';
+const DEFAULT_NAG_MESSAGE_TEMPLATE =
+  "🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **{cell}** (₹{amount})\nVerify now: {url}";
 
 const DEFAULT_FEATURED_RATES = [
   { key: 'followers', label: 'Instagram Followers', rate: 57 },
@@ -88,6 +90,7 @@ export default function Admin() {
     nagStartTime: '21:00',
     nagEndTime: '22:30',
     nagIntervalMinutes: '5',
+    nagMessageTemplate: DEFAULT_NAG_MESSAGE_TEMPLATE,
   });
   const [loadingGullakSettings, setLoadingGullakSettings] = useState(false);
   const [savingGullakSettings, setSavingGullakSettings] = useState(false);
@@ -187,6 +190,7 @@ export default function Admin() {
             nagStartTime: s.nagStartTime || '21:00',
             nagEndTime: s.nagEndTime || '22:30',
             nagIntervalMinutes: String(s.nagIntervalMinutes || 5),
+            nagMessageTemplate: s.nagMessageTemplate || DEFAULT_NAG_MESSAGE_TEMPLATE,
           });
         }
       } catch (err) {
@@ -212,6 +216,7 @@ export default function Admin() {
         nagStartTime: gullakForm.nagStartTime,
         nagEndTime: gullakForm.nagEndTime,
         nagIntervalMinutes: Number(gullakForm.nagIntervalMinutes) || 5,
+        nagMessageTemplate: gullakForm.nagMessageTemplate.trim() || DEFAULT_NAG_MESSAGE_TEMPLATE,
       });
       if (data?.settings) {
         setGullakForm({
@@ -222,6 +227,7 @@ export default function Admin() {
           nagStartTime: data.settings.nagStartTime || '21:00',
           nagEndTime: data.settings.nagEndTime || '22:30',
           nagIntervalMinutes: String(data.settings.nagIntervalMinutes || 5),
+          nagMessageTemplate: data.settings.nagMessageTemplate || DEFAULT_NAG_MESSAGE_TEMPLATE,
         });
       }
       flashGullakNotice('Gullak reminder settings saved.');
@@ -239,6 +245,7 @@ export default function Admin() {
       await api.testGullakReminder(adminKeyRef.current, {
         discordWebhookUrl: gullakForm.discordWebhookUrl.trim(),
         discordUserId: gullakForm.discordUserId.trim(),
+        nagMessageTemplate: gullakForm.nagMessageTemplate.trim() || DEFAULT_NAG_MESSAGE_TEMPLATE,
       });
       flashGullakNotice('Test reminder ping sent to Discord.');
     } catch (err) {
@@ -892,6 +899,40 @@ export default function Admin() {
             <p className="mt-1 text-[11px] text-ink-muted">
               Paste your Discord User ID so reminders @mention and notify you
             </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor="gullak-message-template"
+              className="mb-1.5 block text-xs font-medium text-ink-muted"
+            >
+              Reminder Message Template
+            </label>
+            <textarea
+              id="gullak-message-template"
+              rows={3}
+              maxLength={1000}
+              value={gullakForm.nagMessageTemplate}
+              onChange={(e) =>
+                setGullakForm((p) => ({ ...p, nagMessageTemplate: e.target.value }))
+              }
+              placeholder={DEFAULT_NAG_MESSAGE_TEMPLATE}
+              className="field-input resize-y text-sm"
+            />
+            <p className="mt-1 text-[11px] text-ink-muted">
+              Available placeholders: <code className="text-ink">{'{cell}'}</code>,{' '}
+              <code className="text-ink">{'{amount}'}</code>,{' '}
+              <code className="text-ink">{'{url}'}</code> · <code className="text-ink">@mention</code> is
+              prepended automatically.
+            </p>
+            <pre className="mt-2 whitespace-pre-wrap break-words rounded-lg border border-line bg-canvas px-3 py-2 text-[11px] leading-relaxed text-ink-muted">
+              {`${
+                gullakForm.discordUserId.trim() ? `<@${gullakForm.discordUserId.trim()}> ` : ''
+              }${(gullakForm.nagMessageTemplate.trim() || DEFAULT_NAG_MESSAGE_TEMPLATE)
+                .replace(/\{cell\}/gi, 'R1:C1')
+                .replace(/\{amount\}/gi, '500')
+                .replace(/\{url\}/gi, 'https://eitherhub.vercel.app/gullak')}`}
+            </pre>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">

@@ -116,6 +116,13 @@ const gullakStateSchema = new mongoose.Schema(
       min: 1,
       max: 1440,
     },
+    nagMessageTemplate: {
+      type: String,
+      default:
+        "🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **{cell}** (₹{amount})\nVerify now: {url}",
+      trim: true,
+      maxlength: 1000,
+    },
     nagPausedDate: {
       type: String,
       default: '',
