@@ -11,6 +11,34 @@ const router = express.Router();
 // All Gullak routes are strictly private
 router.use(adminAuth);
 
+// Serialize all mutating Gullak requests to prevent concurrent state/log races
+let writeQueue = Promise.resolve();
+router.use((req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    return next();
+  }
+  const run = writeQueue.then(
+    () =>
+      new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        };
+        res.once('finish', finish);
+        res.once('close', finish);
+        next();
+      })
+  );
+  writeQueue = run.catch(() => {});
+  return undefined;
+});
+
+const DISCORD_WEBHOOK_URL_REGEX =
+  /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]+$/i;
+
 const DEFAULT_ROWS = 10;
 const DEFAULT_COLS = 7;
 const DEFAULT_TARGET = 20000;
@@ -314,7 +342,8 @@ async function getOrSeedState() {
 }
 
 function serializeState(doc) {
-  const obj = typeof doc.toObject === 'function' ? doc.toObject() : doc;
+  const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+  delete obj.discordWebhookUrl;
   const todayKey = getIstDateKey();
   const cells = Array.isArray(obj.cells) ? obj.cells : [];
   const verifiedToday = cells.some(
@@ -387,6 +416,11 @@ router.patch('/cell', async (req, res, next) => {
     let changed = false;
 
     if (body.amount !== undefined) {
+      if (cell.actualAmount !== null && cell.actualAmount !== undefined) {
+        return res.status(409).json({
+          error: 'Reset this cell to pending before changing its amount.',
+        });
+      }
       const nextAmount = Number(body.amount);
       if (!Number.isFinite(nextAmount) || nextAmount < 0) {
         return res.status(400).json({ error: 'amount must be a non-negative number.' });
@@ -394,19 +428,15 @@ router.patch('/cell', async (req, res, next) => {
       const rounded = Math.round(nextAmount);
       if (cell.amount !== rounded) {
         cell.amount = rounded;
-        if (cell.actualAmount !== null && cell.actualAmount !== undefined) {
-          const diff = Number(cell.actualAmount) - rounded;
-          cell.mismatchDiff = diff;
-          cell.verified = diff === 0;
-          cell.status = diff === 0 ? 'verified' : 'mismatch';
-          cell.completedAt = diff === 0 ? new Date() : null;
-        }
         appendLog(state, { cellKey, amount: rounded, action: 'amount_updated' });
         changed = true;
       }
     }
 
     if (body.verified === true) {
+      if (!(Number(cell.amount) > 0)) {
+        return res.status(400).json({ error: 'Cannot verify a zero-amount cell.' });
+      }
       if (body.actualAmount === undefined || body.actualAmount === null || body.actualAmount === '') {
         return res.status(400).json({ error: 'actualAmount is required to verify a cell.' });
       }
@@ -415,7 +445,7 @@ router.patch('/cell', async (req, res, next) => {
         return res.status(400).json({ error: 'actualAmount must be a non-negative number.' });
       }
 
-      const paidInCash = Boolean(body.paidInCash);
+      const paidInCash = body.paidInCash === true;
       const proofNote = typeof body.proofNote === 'string' ? body.proofNote.trim().slice(0, 500) : '';
       const isDescriptiveCashNote = proofNote.length >= 5 && /[a-zA-Z]{3,}/.test(proofNote);
 
@@ -492,7 +522,7 @@ router.patch('/cell', async (req, res, next) => {
         }
       }
 
-      if (proofNote) {
+      if (!paidInCash && proofNote) {
         const normalizedNote = proofNote.toLowerCase();
         const dupNoteCell = state.cells.find(
           (item) =>
@@ -618,11 +648,12 @@ router.post('/check-all', async (req, res, next) => {
     let totalAmount = 0;
 
     for (const cell of state.cells) {
+      if (targetVerified && cell.status === 'mismatch') continue;
       cell.verified = targetVerified;
       cell.status = targetVerified ? 'verified' : 'pending';
       cell.actualAmount = targetVerified ? Number(cell.amount) || 0 : null;
       cell.mismatchDiff = 0;
-      cell.completedAt = targetVerified ? now : null;
+      cell.completedAt = null;
       totalAmount += Number(cell.amount) || 0;
     }
 
@@ -777,8 +808,10 @@ router.post('/configure', async (req, res, next) => {
 function extractReminderSettings(state) {
   const todayKey = getIstDateKey();
   return {
-    discordWebhookUrl:
-      state.discordWebhookUrl || process.env.DISCORD_GULLAK_WEBHOOK_URL || '',
+    discordWebhookUrl: '',
+    discordWebhookConfigured: Boolean(
+      state.discordWebhookUrl || process.env.DISCORD_GULLAK_WEBHOOK_URL
+    ),
     discordUserId: state.discordUserId || process.env.DISCORD_USER_ID || '',
     mentionMode: state.mentionMode || 'user',
     nagEnabled: state.nagEnabled !== false,
@@ -838,10 +871,15 @@ router.put('/settings', async (req, res, next) => {
 
     if (body.discordWebhookUrl !== undefined) {
       const url = typeof body.discordWebhookUrl === 'string' ? body.discordWebhookUrl.trim() : '';
-      if (url && !/^https?:\/\/.+/i.test(url)) {
-        return res.status(400).json({ error: 'discordWebhookUrl must be a valid http(s) URL.' });
+      if (url) {
+        if (!DISCORD_WEBHOOK_URL_REGEX.test(url)) {
+          return res.status(400).json({
+            error: 'discordWebhookUrl must be a valid Discord webhook URL (https://discord.com/api/webhooks/...).',
+          });
+        }
+        state.discordWebhookUrl = url.slice(0, 500);
       }
-      state.discordWebhookUrl = url.slice(0, 500);
+      // Blank input keeps existing state.discordWebhookUrl
     }
 
     if (body.discordUserId !== undefined) {
@@ -908,6 +946,11 @@ router.post('/test-reminder', async (req, res, next) => {
     const state = await getOrSeedState();
     const overrideUrl =
       typeof req.body?.discordWebhookUrl === 'string' ? req.body.discordWebhookUrl.trim() : '';
+    if (overrideUrl && !DISCORD_WEBHOOK_URL_REGEX.test(overrideUrl)) {
+      return res.status(400).json({
+        error: 'discordWebhookUrl must be a valid Discord webhook URL (https://discord.com/api/webhooks/...).',
+      });
+    }
     const overrideUserId =
       typeof req.body?.discordUserId === 'string' ? req.body.discordUserId.trim() : '';
     await sendTestGullakReminder(state, overrideUrl, overrideUserId);

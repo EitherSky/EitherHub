@@ -588,8 +588,8 @@ router.post('/order', adminAuth, async (req, res, next) => {
   }
 });
 
-// GET /api/smm/status/:orderId (public)
-router.get('/status/:orderId', async (req, res, next) => {
+// GET /api/smm/status/:orderId (admin-only, requires x-admin-key)
+router.get('/status/:orderId', adminAuth, async (req, res, next) => {
   try {
     const orderId = String(req.params.orderId || '').trim();
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(orderId)) {

@@ -179,7 +179,7 @@ function textContainsAmount(text, amount) {
   if (directPattern.test(cleaned)) return true;
 
   const misreadPrefixPattern = new RegExp(
-    `(?:₹|rs\\.?|inr|[ftr72¥€$])[\\s.]*${escaped}(?:\\.00)?(?:[^0-9]|$)`,
+    `(?:₹|rs\\.?|inr|[ftr¥€$])[\\s.]*${escaped}(?:\\.00)?(?:[^0-9]|$)`,
     'i'
   );
   return misreadPrefixPattern.test(cleaned);
@@ -501,6 +501,7 @@ export default function Gullak() {
   const [paidInCash, setPaidInCash] = useState(false);
   const [proofCache, setProofCache] = useState({});
   const [loadingProofKey, setLoadingProofKey] = useState('');
+  const scanIdRef = useRef(0);
 
   // Configurator Modal state
   const [configOpen, setConfigOpen] = useState(false);
@@ -762,6 +763,7 @@ export default function Gullak() {
 
   const openProofModal = useCallback(
     async (cell) => {
+      scanIdRef.current += 1;
       setProofCell(cell);
       setActualAmountInput(
         cell.actualAmount !== null && cell.actualAmount !== undefined
@@ -793,12 +795,15 @@ export default function Gullak() {
     const file = e.target.files?.[0];
     if (!file || !proofCell) return;
 
+    const scanId = ++scanIdRef.current;
     setProofImageError('');
     setOcrExtractedText('');
     setOcrScanning(true);
     setOcrValid(false);
     try {
       const hash = await computeFileSha256(file);
+      if (scanId !== scanIdRef.current) return;
+
       const cellsList = Array.isArray(gullak?.cells) ? gullak.cells : [];
       const dupCell = cellsList.find(
         (c) =>
@@ -821,6 +826,7 @@ export default function Gullak() {
         compressImageToDataUrl(file),
         validateProofImageOcr(file, proofCell.amount, actualAmountInput),
       ]);
+      if (scanId !== scanIdRef.current) return;
 
       setProofImageInput(compressedDataUrl);
       setProofHashInput(hash);
@@ -831,12 +837,15 @@ export default function Gullak() {
         setProofImageError(ocrResult.error);
       }
     } catch (err) {
+      if (scanId !== scanIdRef.current) return;
       setProofImageInput('');
       setProofHashInput('');
       setOcrValid(false);
       setProofImageError(err.message || 'Failed to scan screenshot.');
     } finally {
-      setOcrScanning(false);
+      if (scanId === scanIdRef.current) {
+        setOcrScanning(false);
+      }
     }
   }
 
@@ -1165,7 +1174,7 @@ export default function Gullak() {
   }
 
   const duplicateNoteError = (() => {
-    if (!proofCell) return '';
+    if (!proofCell || paidInCash) return '';
     const trimmed = proofNoteInput.trim().toLowerCase();
     if (!trimmed) return '';
     const cellsList = Array.isArray(gullak?.cells) ? gullak.cells : [];
@@ -2006,7 +2015,19 @@ export default function Gullak() {
                 min={0}
                 required
                 value={actualAmountInput}
-                onChange={(e) => setActualAmountInput(e.target.value)}
+                onChange={(e) => {
+                  setActualAmountInput(e.target.value);
+                  if (!paidInCash) {
+                    scanIdRef.current += 1;
+                    setOcrScanning(false);
+                    setProofImageInput('');
+                    setProofHashInput('');
+                    setProofNoteInput('');
+                    setProofImageError('');
+                    setOcrExtractedText('');
+                    setOcrValid(true);
+                  }
+                }}
                 placeholder={String(proofCell.amount ?? 0)}
                 className="field-input tabular-nums-mono text-base font-bold"
               />

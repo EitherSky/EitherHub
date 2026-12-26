@@ -82,6 +82,7 @@ export default function Admin() {
   // Gullak Reminder Settings state
   const [gullakForm, setGullakForm] = useState({
     discordWebhookUrl: '',
+    discordWebhookConfigured: false,
     discordUserId: '',
     nagEnabled: true,
     nagStartTime: '21:00',
@@ -179,7 +180,8 @@ export default function Admin() {
         const s = data?.settings;
         if (s) {
           setGullakForm({
-            discordWebhookUrl: s.discordWebhookUrl || '',
+            discordWebhookUrl: '',
+            discordWebhookConfigured: Boolean(s.discordWebhookConfigured),
             discordUserId: s.discordUserId || '',
             nagEnabled: s.nagEnabled !== false,
             nagStartTime: s.nagStartTime || '21:00',
@@ -213,7 +215,8 @@ export default function Admin() {
       });
       if (data?.settings) {
         setGullakForm({
-          discordWebhookUrl: data.settings.discordWebhookUrl || '',
+          discordWebhookUrl: '',
+          discordWebhookConfigured: Boolean(data.settings.discordWebhookConfigured),
           discordUserId: data.settings.discordUserId || '',
           nagEnabled: data.settings.nagEnabled !== false,
           nagStartTime: data.settings.nagStartTime || '21:00',
@@ -798,7 +801,11 @@ export default function Admin() {
                 onChange={(e) =>
                   setGullakForm((p) => ({ ...p, discordWebhookUrl: e.target.value }))
                 }
-                placeholder="https://discord.com/api/webhooks/..."
+                placeholder={
+                  gullakForm.discordWebhookConfigured
+                    ? 'Webhook saved (leave blank to keep existing)'
+                    : 'https://discord.com/api/webhooks/...'
+                }
                 className="field-input text-sm"
               />
             </div>

@@ -1,6 +1,7 @@
 require('dotenv').config();
 
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const cors = require('cors');
 const mongoose = require('mongoose');
 
@@ -114,6 +115,19 @@ app.get('/api/health', (req, res) => {
     },
   });
 });
+
+// Rate-limit failed adminAuth (401) attempts: 20 failures per 15 minutes per IP
+const adminAuthFailureLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (req, res) => res.statusCode !== 401,
+  message: { error: 'Too many failed admin authentication attempts. Please try again later.' },
+});
+
+app.use('/api', adminAuthFailureLimiter);
 
 // Lightweight non-mutating endpoint so Admin login can verify x-admin-key safely
 app.get('/api/admin/verify', adminAuth, (req, res) => {
