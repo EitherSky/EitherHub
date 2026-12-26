@@ -44,16 +44,39 @@ function renderReminderTemplate(template, { cell, amount, url }) {
     .replace(/\{url\}/gi, url);
 }
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatShortDate(dateStr) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+  if (!match) return '';
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return '';
+  return `${SHORT_MONTHS[monthIdx]} ${day}`;
+}
+
+function formatCellLabel(cell, mode = 'matrix') {
+  const isChallenge = mode === 'challenge365' || Boolean(cell?.cellKey && /^D\d+$/i.test(cell.cellKey));
+  if (isChallenge) {
+    const dayNum = Number(cell.dayNumber) || (Number(cell.row) + 1);
+    const shortDate = formatShortDate(cell.dateStr);
+    return shortDate ? `Day ${dayNum} (${shortDate})` : `Day ${dayNum}`;
+  }
+  return `R${cell.row + 1}:C${cell.col + 1}`;
+}
+
 function buildReminderContent(cells, isTest = false, options = {}) {
   const userId = String(options.discordUserId || '').trim();
   const mentionMode = options.mentionMode === 'everyone' ? 'everyone' : 'user';
+  const mode = options.mode === 'challenge365' ? 'challenge365' : 'matrix';
+  const todayKey = options.todayKey || getIstDateKey();
   const mentionPrefix =
     mentionMode === 'everyone' ? '@everyone ' : userId ? `<@${userId}> ` : '';
   const testPrefix = isTest ? '[TEST] ' : '';
 
   const mismatchCell = cells.find((cell) => cell.status === 'mismatch');
   if (mismatchCell) {
-    const key = `R${mismatchCell.row + 1}:C${mismatchCell.col + 1}`;
+    const key = formatCellLabel(mismatchCell, mode);
     const expected = Number(mismatchCell.amount) || 0;
     const paid = Number(mismatchCell.actualAmount) || 0;
     const diff = paid - expected;
@@ -66,15 +89,34 @@ function buildReminderContent(cells, isTest = false, options = {}) {
     )}, Paid ₹${paid.toLocaleString('en-IN')} (**${diffText}**)\nResolve now: ${GULLAK_URL}`;
   }
 
-  const pendingCell =
-    cells.find((cell) => !cell.verified && Number(cell.amount) > 0) ||
-    cells.find((cell) => !cell.verified);
-
-  if (!pendingCell) {
-    return `${mentionPrefix}${testPrefix}✅ **Digital Gullak** — All cells are verified!\nView matrix: ${GULLAK_URL}`;
+  let pendingCell = null;
+  if (mode === 'challenge365') {
+    const todayPending = cells.find(
+      (cell) => cell.dateStr === todayKey && !cell.verified && Number(cell.amount) > 0
+    );
+    const earliestOverdue = cells
+      .filter(
+        (cell) =>
+          cell.dateStr && cell.dateStr <= todayKey && !cell.verified && Number(cell.amount) > 0
+      )
+      .sort((a, b) => a.dateStr.localeCompare(b.dateStr))[0];
+    pendingCell =
+      todayPending ||
+      earliestOverdue ||
+      cells.find((cell) => !cell.verified && Number(cell.amount) > 0) ||
+      cells.find((cell) => !cell.verified);
+  } else {
+    pendingCell =
+      cells.find((cell) => !cell.verified && Number(cell.amount) > 0) ||
+      cells.find((cell) => !cell.verified);
   }
 
-  const cellKey = `R${pendingCell.row + 1}:C${pendingCell.col + 1}`;
+  if (!pendingCell) {
+    const label = mode === 'challenge365' ? 'days' : 'cells';
+    return `${mentionPrefix}${testPrefix}✅ **Digital Gullak** — All ${label} are verified!\nView tracker: ${GULLAK_URL}`;
+  }
+
+  const cellKey = formatCellLabel(pendingCell, mode);
   const formattedAmount = (Number(pendingCell.amount) || 0).toLocaleString('en-IN');
   const body = renderReminderTemplate(options.nagMessageTemplate, {
     cell: cellKey,
@@ -146,6 +188,8 @@ async function runGullakNagCheck() {
   if (!mismatchCell && !cells.some((c) => !c.verified)) return;
 
   const content = buildReminderContent(cells, false, {
+    mode: state.mode || 'matrix',
+    todayKey: dateKey,
     discordUserId: state.discordUserId || process.env.DISCORD_USER_ID || '',
     mentionMode: state.mentionMode || 'user',
     nagMessageTemplate: state.nagMessageTemplate || DEFAULT_NAG_TEMPLATE,
@@ -187,6 +231,8 @@ async function sendTestGullakReminder(
     ''
   ).trim();
   const content = buildReminderContent(cells, true, {
+    mode: state?.mode || 'matrix',
+    todayKey: getIstDateKey(),
     discordUserId,
     mentionMode: state?.mentionMode || 'user',
     nagMessageTemplate: overrideTemplate || state?.nagMessageTemplate || DEFAULT_NAG_TEMPLATE,

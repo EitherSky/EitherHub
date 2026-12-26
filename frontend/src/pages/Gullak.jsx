@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bell,
   BellOff,
+  Calendar,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -35,6 +36,72 @@ const PRESET_TARGETS = [
   { label: '₹50K', value: 50000 },
   { label: '₹1L', value: 100000 },
 ];
+const DEFAULT_CHALLENGE_START = '2027-01-01';
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const FULL_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+function getIstTodayKey() {
+  const ist = new Date(Date.now() + 330 * 60 * 1000);
+  return ist.toISOString().slice(0, 10);
+}
+
+function isLeapYearClient(year) {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+function parseChallengeDate(dateStr) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return null;
+  return { year, monthIdx, day };
+}
+
+function formatShortDateLabel(dateStr) {
+  const parsed = parseChallengeDate(dateStr);
+  if (!parsed) return '';
+  return `${SHORT_MONTHS[parsed.monthIdx]} ${parsed.day}`;
+}
+
+function formatLongDateLabel(dateStr) {
+  const parsed = parseChallengeDate(dateStr);
+  if (!parsed) return dateStr || '';
+  return `${SHORT_MONTHS[parsed.monthIdx]} ${parsed.day}, ${parsed.year}`;
+}
+
+function getCellDisplayKey(cell, mode) {
+  if (!cell) return '';
+  if (mode === 'challenge365' || (cell.cellKey && /^D\d+$/i.test(cell.cellKey))) {
+    return cell.cellKey || `D${String(Number(cell.dayNumber) || cell.row + 1).padStart(3, '0')}`;
+  }
+  return `R${cell.row + 1}:C${cell.col + 1}`;
+}
+
+function getCellModalTitle(cell, mode) {
+  if (!cell) return '';
+  const key = getCellDisplayKey(cell, mode);
+  if (mode === 'challenge365' || (cell.cellKey && /^D\d+$/i.test(cell.cellKey))) {
+    const dayNum = Number(cell.dayNumber) || cell.row + 1;
+    const shortDate = formatShortDateLabel(cell.dateStr);
+    return shortDate ? `Day ${dayNum} (${shortDate}) · ${key}` : `Day ${dayNum} · ${key}`;
+  }
+  return key;
+}
 
 function formatCompactMilestone(value) {
   const num = Number(value) || 0;
@@ -463,6 +530,63 @@ const MatrixCell = memo(function MatrixCell({
   );
 });
 
+const ChallengeDayTile = memo(function ChallengeDayTile({ cell, isToday, onOpenProof }) {
+  const isMismatch = cell.status === 'mismatch';
+  const isVerified = cell.verified && cell.status !== 'mismatch';
+  const dayNum = Number(cell.dayNumber) || cell.row + 1;
+
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenProof(cell)}
+      title={`Day ${dayNum} (${cell.shortDate || cell.dateStr}): ₹${cell.amount} — Click to verify proof`}
+      className={`group flex flex-col justify-between gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors ${
+        isMismatch
+          ? 'border-danger/50 bg-danger/10 text-danger-light hover:border-danger'
+          : isVerified
+          ? 'border-success/40 bg-success/10 text-success-light hover:border-success/60'
+          : isToday
+          ? 'border-accent bg-elevated text-ink hover:border-accent'
+          : 'border-line bg-canvas text-ink hover:border-accent/50 hover:bg-elevated'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-1">
+        <span className="tabular-nums-mono text-[10px] font-semibold text-ink-muted">
+          D{dayNum}
+          {isToday && !isVerified && !isMismatch && (
+            <span className="ml-1 rounded bg-accent px-1 py-0 text-[9px] font-bold uppercase text-canvas">
+              Today
+            </span>
+          )}
+        </span>
+        {isMismatch ? (
+          <span className="tabular-nums-mono rounded bg-danger/20 px-1 text-[9px] font-bold text-danger-light">
+            {formatMismatchBadge(cell.mismatchDiff)}
+          </span>
+        ) : (
+          <span
+            className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+              isVerified
+                ? 'border-success/50 bg-success/20 text-success-light'
+                : 'border-line bg-surface text-transparent group-hover:text-ink-muted/50'
+            }`}
+          >
+            <Check size={9} />
+          </span>
+        )}
+      </div>
+
+      <span className="tabular-nums-mono text-sm font-bold leading-tight">
+        ₹{cell.amount}
+      </span>
+
+      <span className="text-[10px] text-ink-muted">
+        {cell.shortDate || cell.dateStr || `Day ${dayNum}`}
+      </span>
+    </button>
+  );
+});
+
 export default function Gullak() {
   const [adminKey, setAdminKey] = useState(() => sessionStorage.getItem(SESSION_KEY) || '');
   const adminKeyRef = useRef(adminKey);
@@ -483,6 +607,7 @@ export default function Gullak() {
   // UI modes & controls
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'row'
   const [activeRow, setActiveRow] = useState(0);
+  const [activeMonth, setActiveMonth] = useState('ALL');
   const [verifyMode, setVerifyMode] = useState(true);
   const [editingCell, setEditingCell] = useState(null); // { row, col } | null
   const [logsOpen, setLogsOpen] = useState(false);
@@ -505,10 +630,16 @@ export default function Gullak() {
 
   // Configurator Modal state
   const [configOpen, setConfigOpen] = useState(false);
+  const [configMode, setConfigMode] = useState('matrix'); // 'matrix' | 'challenge365'
   const [configTarget, setConfigTarget] = useState('20000');
   const [configDenoms, setConfigDenoms] = useState([500, 400, 300, 200, 100]);
+  const [configStartDate, setConfigStartDate] = useState(DEFAULT_CHALLENGE_START);
   const [customNoteInput, setCustomNoteInput] = useState('');
   const [confirmRebuild, setConfirmRebuild] = useState(false);
+
+  // Inline start date state for active 365-Day Challenge
+  const [challengeStartDraft, setChallengeStartDraft] = useState(DEFAULT_CHALLENGE_START);
+  const [confirmStartChange, setConfirmStartChange] = useState(false);
 
   function flashNotice(message) {
     setNotice(message);
@@ -614,14 +745,27 @@ export default function Gullak() {
     }
   }
 
+  const isChallenge = gullak?.mode === 'challenge365';
   const rowsCount = gullak?.rows || 10;
   const colsCount = gullak?.cols || 7;
+  const todayIst = getIstTodayKey();
+
+  useEffect(() => {
+    if (gullak?.challengeStartDate) {
+      setChallengeStartDraft(gullak.challengeStartDate);
+      setConfirmStartChange(false);
+    }
+  }, [gullak?.challengeStartDate]);
 
   const matrix = useMemo(() => {
+    if (isChallenge) return [];
     const grid = Array.from({ length: rowsCount }, (_, r) =>
       Array.from({ length: colsCount }, (_, c) => ({
         row: r,
         col: c,
+        cellKey: '',
+        dayNumber: null,
+        dateStr: '',
         amount: 0,
         actualAmount: null,
         proofNote: '',
@@ -646,6 +790,9 @@ export default function Gullak() {
           grid[cell.row][cell.col] = {
             row: cell.row,
             col: cell.col,
+            cellKey: cell.cellKey || '',
+            dayNumber: cell.dayNumber ?? null,
+            dateStr: cell.dateStr || '',
             amount: Number(cell.amount) || 0,
             actualAmount:
               cell.actualAmount === null || cell.actualAmount === undefined
@@ -666,9 +813,168 @@ export default function Gullak() {
       }
     }
     return grid;
-  }, [gullak, rowsCount, colsCount]);
+  }, [gullak, isChallenge, rowsCount, colsCount]);
+
+  const challengeData = useMemo(() => {
+    if (!isChallenge) {
+      return {
+        days: [],
+        monthBuckets: [],
+        todayCell: null,
+        targetDayCell: null,
+        isLeap: false,
+        totalGoal: 0,
+        verifiedDays: 0,
+        verifiedAmount: 0,
+        mismatchDays: 0,
+        remainingAmount: 0,
+        progressPercent: 0,
+        spansMultipleYears: false,
+      };
+    }
+
+    const rawCells = Array.isArray(gullak?.cells) ? gullak.cells : [];
+    const days = rawCells
+      .map((cell) => {
+        const dayNumber = Number(cell.dayNumber) || cell.row + 1;
+        const dateStr = cell.dateStr || '';
+        const parsedDate = parseChallengeDate(dateStr);
+        return {
+          row: cell.row,
+          col: cell.col,
+          cellKey: cell.cellKey || `D${String(dayNumber).padStart(3, '0')}`,
+          dayNumber,
+          dateStr,
+          monthKey: parsedDate
+            ? `${parsedDate.year}-${String(parsedDate.monthIdx + 1).padStart(2, '0')}`
+            : 'other',
+          monthIdx: parsedDate ? parsedDate.monthIdx : 0,
+          year: parsedDate ? parsedDate.year : 0,
+          shortDate: formatShortDateLabel(dateStr),
+          amount: Number(cell.amount) || dayNumber,
+          actualAmount:
+            cell.actualAmount === null || cell.actualAmount === undefined
+              ? null
+              : Number(cell.actualAmount),
+          proofNote: cell.proofNote || '',
+          utr: cell.utr || '',
+          proofId: cell.proofId || null,
+          hasProofImage: Boolean(cell.hasProofImage || cell.proofId || cell.proofImage),
+          proofImage: cell.proofImage || '',
+          proofHash: cell.proofHash || '',
+          status: cell.status || (cell.verified ? 'verified' : 'pending'),
+          mismatchDiff: Number(cell.mismatchDiff) || 0,
+          verified: Boolean(cell.verified),
+          completedAt: cell.completedAt || null,
+        };
+      })
+      .sort((a, b) => a.dayNumber - b.dayNumber);
+
+    const yearSet = new Set(days.map((d) => d.year).filter(Boolean));
+    const spansMultipleYears = yearSet.size > 1;
+
+    const bucketMap = new Map();
+    let totalGoal = 0;
+    let verifiedDays = 0;
+    let verifiedAmount = 0;
+    let mismatchDays = 0;
+    let todayCell = null;
+
+    for (const day of days) {
+      totalGoal += day.amount;
+      if (day.dateStr === todayIst) {
+        todayCell = day;
+      }
+      if (day.status === 'mismatch') {
+        mismatchDays += 1;
+      }
+      if (day.verified && day.status !== 'mismatch') {
+        verifiedDays += 1;
+        verifiedAmount += day.amount;
+      }
+
+      if (!bucketMap.has(day.monthKey)) {
+        const shortLabel = SHORT_MONTHS[day.monthIdx] || day.monthKey;
+        const fullLabel = FULL_MONTHS[day.monthIdx] || day.monthKey;
+        bucketMap.set(day.monthKey, {
+          id: day.monthKey,
+          label: spansMultipleYears && day.year ? `${shortLabel} '${String(day.year).slice(-2)}` : shortLabel,
+          fullLabel: spansMultipleYears && day.year ? `${fullLabel} ${day.year}` : fullLabel,
+          totalAmount: 0,
+          verifiedAmount: 0,
+          totalDays: 0,
+          verifiedDays: 0,
+          cells: [],
+        });
+      }
+      const bucket = bucketMap.get(day.monthKey);
+      bucket.totalAmount += day.amount;
+      bucket.totalDays += 1;
+      if (day.verified && day.status !== 'mismatch') {
+        bucket.verifiedAmount += day.amount;
+        bucket.verifiedDays += 1;
+      }
+      bucket.cells.push(day);
+    }
+
+    const monthBuckets = Array.from(bucketMap.values());
+    const mismatchCell = days.find((d) => d.status === 'mismatch') || null;
+    const todayPending =
+      todayCell && !todayCell.verified && todayCell.status !== 'mismatch' ? todayCell : null;
+    const earliestOverdue =
+      days.find((d) => d.dateStr && d.dateStr <= todayIst && !d.verified) || null;
+    const firstPending = days.find((d) => !d.verified) || null;
+    const targetDayCell = mismatchCell || todayPending || earliestOverdue || firstPending;
+
+    const remainingAmount = Math.max(0, totalGoal - verifiedAmount);
+    const progressPercent =
+      totalGoal > 0 ? Math.min(100, Math.round((verifiedAmount / totalGoal) * 100)) : 0;
+
+    return {
+      days,
+      monthBuckets,
+      todayCell,
+      targetDayCell,
+      isLeap: days.length === 366,
+      totalGoal,
+      verifiedDays,
+      verifiedAmount,
+      mismatchDays,
+      remainingAmount,
+      progressPercent,
+      spansMultipleYears,
+    };
+  }, [gullak, isChallenge, todayIst]);
+
+  useEffect(() => {
+    if (
+      isChallenge &&
+      activeMonth !== 'ALL' &&
+      !challengeData.monthBuckets.some((b) => b.id === activeMonth)
+    ) {
+      setActiveMonth('ALL');
+    }
+  }, [isChallenge, activeMonth, challengeData.monthBuckets]);
 
   const stats = useMemo(() => {
+    if (isChallenge) {
+      return {
+        totalCells: challengeData.days.length,
+        grandTotal: challengeData.totalGoal,
+        filledCells: challengeData.days.length,
+        verifiedCells: challengeData.verifiedDays,
+        mismatchCells: challengeData.mismatchDays,
+        verifiedAmount: challengeData.verifiedAmount,
+        remainingAmount: challengeData.remainingAmount,
+        progressPercent: challengeData.progressPercent,
+        activeDenomList: [],
+        rowSums: [],
+        rowVerifiedCounts: [],
+        colSums: [],
+        nextCell: challengeData.targetDayCell,
+      };
+    }
+
     const totalCells = rowsCount * colsCount;
     let grandTotal = 0;
     let filledCells = 0;
@@ -729,13 +1035,13 @@ export default function Gullak() {
       colSums,
       nextCell,
     };
-  }, [matrix, rowsCount, colsCount]);
+  }, [isChallenge, challengeData, matrix, rowsCount, colsCount]);
 
   useEffect(() => {
-    if (activeRow >= rowsCount) {
+    if (!isChallenge && activeRow >= rowsCount) {
       setActiveRow(Math.max(0, rowsCount - 1));
     }
-  }, [activeRow, rowsCount]);
+  }, [isChallenge, activeRow, rowsCount]);
 
   const fetchProofImage = useCallback(
     async (idOrKey) => {
@@ -771,7 +1077,8 @@ export default function Gullak() {
           : String(cell.amount ?? 0)
       );
       setProofNoteInput(cell.proofNote || '');
-      const cacheKey = cell.proofId || (cell.hasProofImage ? `R${cell.row + 1}:C${cell.col + 1}` : '');
+      const displayKey = getCellDisplayKey(cell, gullak?.mode);
+      const cacheKey = cell.proofId || (cell.hasProofImage ? displayKey : '');
       const initialImg = cell.proofImage || (cacheKey ? proofCache[cacheKey] || '' : '');
       setProofImageInput(initialImg);
       setProofHashInput(cell.proofHash || '');
@@ -788,7 +1095,7 @@ export default function Gullak() {
         }
       }
     },
-    [proofCache, fetchProofImage]
+    [gullak?.mode, proofCache, fetchProofImage]
   );
 
   async function handleProofImageChange(e) {
@@ -816,7 +1123,7 @@ export default function Gullak() {
         setProofImageInput('');
         setProofHashInput('');
         setProofImageError(
-          `Duplicate screenshot already used on R${dupCell.row + 1}:C${dupCell.col + 1}.`
+          `Duplicate screenshot already used on ${getCellDisplayKey(dupCell, gullak?.mode)}.`
         );
         setOcrValid(false);
         return;
@@ -863,10 +1170,12 @@ export default function Gullak() {
       if (!proofImageInput || !ocrValid || !STRICT_UTR_REGEX.test(trimmedNote)) return;
     }
 
+    const cellKey = getCellDisplayKey(proofCell, gullak?.mode);
     setSaving(true);
     setError('');
     try {
-      const data = await api.updateGullakCell(adminKeyRef.current, {
+      const data = await api.verifyGullak(adminKeyRef.current, {
+        cellKey,
         row: proofCell.row,
         col: proofCell.col,
         verified: true,
@@ -879,7 +1188,6 @@ export default function Gullak() {
       if (data?.state) setGullak(data.state);
 
       const savedCell = data?.cell;
-      const cellKey = `R${proofCell.row + 1}:C${proofCell.col + 1}`;
       if (savedCell?.status === 'mismatch') {
         flashNotice(
           `Mismatch flagged on ${cellKey} (${formatMismatchBadge(savedCell.mismatchDiff)}).`
@@ -897,16 +1205,18 @@ export default function Gullak() {
 
   async function handleResetCellToPending() {
     if (!proofCell) return;
+    const cellKey = getCellDisplayKey(proofCell, gullak?.mode);
     setSaving(true);
     setError('');
     try {
       const data = await api.updateGullakCell(adminKeyRef.current, {
+        cellKey,
         row: proofCell.row,
         col: proofCell.col,
         verified: false,
       });
       if (data?.state) setGullak(data.state);
-      flashNotice(`Reset R${proofCell.row + 1}:C${proofCell.col + 1} to pending.`);
+      flashNotice(`Reset ${cellKey} to pending.`);
       setProofCell(null);
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
@@ -957,7 +1267,15 @@ export default function Gullak() {
     try {
       const data = await api.checkAllGullak(adminKeyRef.current, !allVerified);
       if (data?.state) setGullak(data.state);
-      flashNotice(!allVerified ? 'All cells verified.' : 'All cells unverified.');
+      flashNotice(
+        !allVerified
+          ? isChallenge
+            ? 'All days verified.'
+            : 'All cells verified.'
+          : isChallenge
+          ? 'All days unverified.'
+          : 'All cells unverified.'
+      );
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
     } finally {
@@ -972,6 +1290,7 @@ export default function Gullak() {
     try {
       const data = await api.resetGullak(adminKeyRef.current);
       if (data?.state) setGullak(data.state);
+      setActiveMonth('ALL');
       flashNotice('Reset to default 10×7 ₹20,000 preset.');
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
@@ -987,7 +1306,11 @@ export default function Gullak() {
     try {
       const data = await api.clearGullak(adminKeyRef.current);
       if (data?.state) setGullak(data.state);
-      flashNotice('Cleared all amounts and checks.');
+      flashNotice(
+        isChallenge
+          ? 'Cleared all verifications and proofs (amounts kept).'
+          : 'Cleared all amounts and checks.'
+      );
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
     } finally {
@@ -1021,8 +1344,16 @@ export default function Gullak() {
     }
   }
 
-  function openConfigModal() {
-    setConfigTarget(String(gullak?.targetAmount || stats.grandTotal || 20000));
+  function openConfigModal(preferredMode) {
+    const nextMode =
+      preferredMode === 'challenge365' || preferredMode === 'matrix'
+        ? preferredMode
+        : gullak?.mode === 'challenge365'
+        ? 'challenge365'
+        : 'matrix';
+    setConfigMode(nextMode);
+    setConfigStartDate(gullak?.challengeStartDate || DEFAULT_CHALLENGE_START);
+    setConfigTarget(String(gullak?.mode === 'matrix' ? gullak?.targetAmount || stats.grandTotal || 20000 : 20000));
     const currentDenoms =
       Array.isArray(gullak?.allowedDenominations) && gullak.allowedDenominations.length > 0
         ? gullak.allowedDenominations
@@ -1052,10 +1383,47 @@ export default function Gullak() {
 
   async function handleApplyConfigure(e) {
     e.preventDefault();
+    const hasProgress = stats.verifiedCells > 0 || stats.mismatchCells > 0;
+
+    if (configMode === 'challenge365') {
+      if (!parseChallengeDate(configStartDate)) {
+        setError('Please pick a valid challenge start date.');
+        return;
+      }
+      if (hasProgress && !confirmRebuild) {
+        setConfirmRebuild(true);
+        return;
+      }
+
+      const startYear = Number(configStartDate.slice(0, 4));
+      const leap = isLeapYearClient(startYear);
+
+      setSaving(true);
+      setError('');
+      try {
+        const data = await api.configureGullak(adminKeyRef.current, {
+          mode: 'challenge365',
+          startDate: configStartDate,
+          isLeapYear: leap,
+        });
+        if (data?.state) setGullak(data.state);
+        setActiveMonth('ALL');
+        setConfigOpen(false);
+        setConfirmRebuild(false);
+        flashNotice(
+          `Started ${leap ? 366 : 365}-Day Challenge from ${formatLongDateLabel(configStartDate)}.`
+        );
+      } catch (err) {
+        if (!handleUnauthorized(err)) setError(err.message);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     const targetNum = Math.round(Number(configTarget));
     if (!Number.isFinite(targetNum) || targetNum <= 0 || configDenoms.length === 0) return;
 
-    const hasProgress = stats.verifiedCells > 0 || stats.mismatchCells > 0;
     if (hasProgress && !confirmRebuild) {
       setConfirmRebuild(true);
       return;
@@ -1065,6 +1433,7 @@ export default function Gullak() {
     setError('');
     try {
       const data = await api.configureGullak(adminKeyRef.current, {
+        mode: 'matrix',
         targetAmount: targetNum,
         allowedDenominations: configDenoms,
       });
@@ -1072,6 +1441,7 @@ export default function Gullak() {
       setConfigOpen(false);
       setConfirmRebuild(false);
       setActiveRow(0);
+      setActiveMonth('ALL');
       flashNotice(`Rebuilt Gullak for ${formatInr(targetNum)}.`);
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
@@ -1080,35 +1450,107 @@ export default function Gullak() {
     }
   }
 
-  function handleExportCsv() {
-    const headers = [
-      'Row',
-      ...Array.from({ length: colsCount }, (_, c) => `C${c + 1}`),
-      'RowSum',
-      'Verified',
-    ];
-    const lines = [headers.join(',')];
+  async function handleApplyInlineStartDate() {
+    if (!parseChallengeDate(challengeStartDraft)) {
+      setError('Please select a valid start date.');
+      return;
+    }
+    if (challengeStartDraft === gullak?.challengeStartDate) return;
 
-    for (let r = 0; r < rowsCount; r += 1) {
-      const cells = matrix[r].map((cell) => {
-        if (cell.status === 'mismatch') {
-          return `${cell.amount} (MISMATCH ${formatMismatchBadge(cell.mismatchDiff)})`;
-        }
-        return `${cell.amount}${cell.verified ? ' (✓)' : ''}`;
+    const hasProgress = stats.verifiedCells > 0 || stats.mismatchCells > 0;
+    if (hasProgress && !confirmStartChange) {
+      setConfirmStartChange(true);
+      return;
+    }
+
+    const startYear = Number(challengeStartDraft.slice(0, 4));
+    const leap = isLeapYearClient(startYear);
+
+    setSaving(true);
+    setError('');
+    try {
+      const data = await api.configureGullak(adminKeyRef.current, {
+        mode: 'challenge365',
+        startDate: challengeStartDraft,
+        isLeapYear: leap,
       });
+      if (data?.state) setGullak(data.state);
+      setActiveMonth('ALL');
+      setConfirmStartChange(false);
+      flashNotice(
+        `Updated challenge start date to ${formatLongDateLabel(challengeStartDraft)} (${leap ? 366 : 365} days).`
+      );
+    } catch (err) {
+      if (!handleUnauthorized(err)) setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function handleExportCsv() {
+    let lines = [];
+    let filename = 'eitherhub-gullak-10x7.csv';
+
+    if (isChallenge) {
+      filename = `eitherhub-gullak-365-${gullak?.challengeStartDate || 'challenge'}.csv`;
+      lines = ['CellKey,Day,Date,Amount,Status,ActualAmount,MismatchDiff,ProofNote,CompletedAt'];
+      for (const day of challengeData.days) {
+        const safeNote = `"${String(day.proofNote || '').replace(/"/g, '""')}"`;
+        const completed = day.completedAt ? new Date(day.completedAt).toISOString() : '';
+        lines.push(
+          [
+            day.cellKey,
+            day.dayNumber,
+            day.dateStr,
+            day.amount,
+            day.status,
+            day.actualAmount ?? '',
+            day.mismatchDiff || 0,
+            safeNote,
+            completed,
+          ].join(',')
+        );
+      }
+    } else {
+      const headers = [
+        'Row',
+        ...Array.from({ length: colsCount }, (_, c) => `C${c + 1}`),
+        'RowSum',
+        'Verified',
+      ];
+      lines = [headers.join(',')];
+
+      for (let r = 0; r < rowsCount; r += 1) {
+        const cells = matrix[r].map((cell) => {
+          if (cell.status === 'mismatch') {
+            return `${cell.amount} (MISMATCH ${formatMismatchBadge(cell.mismatchDiff)})`;
+          }
+          return `${cell.amount}${cell.verified ? ' (✓)' : ''}`;
+        });
+        lines.push(
+          [
+            `R${r + 1}`,
+            ...cells,
+            stats.rowSums[r],
+            `${stats.rowVerifiedCounts[r]}/${colsCount}`,
+          ].join(',')
+        );
+      }
       lines.push(
-        [`R${r + 1}`, ...cells, stats.rowSums[r], `${stats.rowVerifiedCounts[r]}/${colsCount}`].join(
-          ','
-        )
+        [
+          'ColSum',
+          ...stats.colSums,
+          stats.grandTotal,
+          `${stats.verifiedCells}/${stats.totalCells}`,
+        ].join(',')
       );
     }
-    lines.push(['ColSum', ...stats.colSums, stats.grandTotal, `${stats.verifiedCells}/${stats.totalCells}`].join(','));
 
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'eitherhub-gullak-10x7.csv';
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -1185,7 +1627,7 @@ export default function Gullak() {
         c.proofNote.trim().toLowerCase() === trimmed
     );
     return dup
-      ? `Duplicate UTR / proof note already used on R${dup.row + 1}:C${dup.col + 1}.`
+      ? `Duplicate UTR / proof note already used on ${getCellDisplayKey(dup, gullak?.mode)}.`
       : '';
   })();
 
@@ -1226,61 +1668,103 @@ export default function Gullak() {
             Digital Gullak
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            10×7 cash matrix with payment proof verification and mismatch alerts.
+            {isChallenge
+              ? `${challengeData.isLeap ? '366' : '365'}-Day Savings Challenge (₹1 → ₹${challengeData.isLeap ? '366' : '365'}) starting ${formatLongDateLabel(gullak?.challengeStartDate)}.`
+              : '10×7 cash matrix with payment proof verification and mismatch alerts.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* View Toggle */}
+          {/* Mode Toggle: Denomination Grid vs 365-Day Challenge */}
           <div className="inline-flex rounded-lg border border-line bg-canvas p-0.5">
             <button
               type="button"
-              onClick={() => setViewMode('grid')}
+              id="gullak-mode-matrix-btn"
+              onClick={() => {
+                if (isChallenge) openConfigModal('matrix');
+              }}
+              disabled={!gullak}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                viewMode === 'grid'
+                !isChallenge
                   ? 'bg-accent text-canvas'
                   : 'text-ink-muted hover:text-ink'
               }`}
             >
               <Grid3X3 size={13} />
-              <span>Table Grid</span>
+              <span>Denomination Grid</span>
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('row')}
+              id="gullak-mode-challenge-btn"
+              onClick={() => {
+                if (!isChallenge) openConfigModal('challenge365');
+              }}
+              disabled={!gullak}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                viewMode === 'row'
+                isChallenge
                   ? 'bg-accent text-canvas'
                   : 'text-ink-muted hover:text-ink'
               }`}
             >
-              <Rows3 size={13} />
-              <span>Row Focus</span>
+              <Calendar size={13} />
+              <span>365-Day Challenge (₹1→₹365)</span>
             </button>
           </div>
 
-          {/* Verify Mode Toggle */}
-          <button
-            type="button"
-            onClick={() => {
-              setVerifyMode((prev) => !prev);
-              setEditingCell(null);
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
-              verifyMode
-                ? 'border-success/40 bg-success/10 text-success-light'
-                : 'border-line bg-surface text-ink hover:bg-elevated'
-            }`}
-          >
-            <Check size={14} />
-            <span>{verifyMode ? 'Verify: ON' : 'Verify: OFF (Edit)'}</span>
-          </button>
+          {!isChallenge && (
+            <>
+              {/* View Toggle */}
+              <div className="inline-flex rounded-lg border border-line bg-canvas p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grid')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    viewMode === 'grid'
+                      ? 'bg-accent text-canvas'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <Grid3X3 size={13} />
+                  <span>Table Grid</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('row')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    viewMode === 'row'
+                      ? 'bg-accent text-canvas'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <Rows3 size={13} />
+                  <span>Row Focus</span>
+                </button>
+              </div>
+
+              {/* Verify Mode Toggle */}
+              <button
+                type="button"
+                onClick={() => {
+                  setVerifyMode((prev) => !prev);
+                  setEditingCell(null);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                  verifyMode
+                    ? 'border-success/40 bg-success/10 text-success-light'
+                    : 'border-line bg-surface text-ink hover:bg-elevated'
+                }`}
+              >
+                <Check size={14} />
+                <span>{verifyMode ? 'Verify: ON' : 'Verify: OFF (Edit)'}</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
             onClick={() => handleToggleNag({ nagEnabled: !(gullak?.nagEnabled !== false) })}
             disabled={saving || !gullak}
-            title="Toggle Discord Nag Mode (21:00–22:30 IST)"
+            title="Toggle Discord Nag Mode"
             className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-40 ${
               gullak?.nagEnabled !== false
                 ? 'border-accent/50 bg-elevated text-ink'
@@ -1310,7 +1794,7 @@ export default function Gullak() {
 
           <button
             type="button"
-            onClick={openConfigModal}
+            onClick={() => openConfigModal()}
             disabled={!gullak}
             className="btn-secondary px-3 py-2 text-xs"
           >
@@ -1376,7 +1860,7 @@ export default function Gullak() {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="surface-subtle px-4 py-3">
             <span className="block text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-              Grand Total
+              {isChallenge ? 'Total Goal' : 'Grand Total'}
             </span>
             <span className="tabular-nums-mono mt-1 block text-xl font-bold text-ink">
               {formatInr(stats.grandTotal)}
@@ -1385,19 +1869,23 @@ export default function Gullak() {
 
           <div className="surface-subtle px-4 py-3">
             <span className="block text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-              Filled Cells
+              {isChallenge ? 'Days Done' : 'Filled Cells'}
             </span>
             <span className="tabular-nums-mono mt-1 block text-xl font-bold text-ink">
-              {stats.filledCells} / {stats.totalCells}
+              {isChallenge
+                ? `${stats.verifiedCells} / ${stats.totalCells}`
+                : `${stats.filledCells} / ${stats.totalCells}`}
             </span>
           </div>
 
           <div className="surface-subtle px-4 py-3">
             <span className="block text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-              Verified Cells
+              {isChallenge ? 'Verified Saved' : 'Verified Cells'}
             </span>
             <span className="tabular-nums-mono mt-1 block text-xl font-bold text-success-light">
-              {stats.verifiedCells} / {stats.totalCells}
+              {isChallenge
+                ? formatInr(stats.verifiedAmount)
+                : `${stats.verifiedCells} / ${stats.totalCells}`}
             </span>
           </div>
 
@@ -1438,20 +1926,30 @@ export default function Gullak() {
           </div>
         </div>
 
-        {/* 4 Dynamic Milestones (25%, 50%, 75%, 100%) */}
+        {/* 4 Checkpoint Milestones */}
         {(() => {
-          const baseTarget = gullak?.targetAmount || stats.grandTotal || 20000;
-          const milestones = [0.25, 0.5, 0.75, 1].map((pct) => {
-            const amount = Math.round(baseTarget * pct);
-            return { amount, label: formatCompactMilestone(amount) };
-          });
+          const milestones = isChallenge
+            ? [
+                { amount: 15000, label: '₹15K' },
+                { amount: 30000, label: '₹30K' },
+                { amount: 45000, label: '₹45K' },
+                {
+                  amount: stats.grandTotal || 66795,
+                  label: stats.grandTotal === 67161 ? '₹67.2K' : '₹66.8K',
+                },
+              ]
+            : [0.25, 0.5, 0.75, 1].map((pct) => {
+                const baseTarget = gullak?.targetAmount || stats.grandTotal || 20000;
+                const amount = Math.round(baseTarget * pct);
+                return { amount, label: formatCompactMilestone(amount) };
+              });
           const nextMilestone = milestones.find((m) => stats.verifiedAmount < m.amount) || null;
           const toNext = nextMilestone ? Math.max(0, nextMilestone.amount - stats.verifiedAmount) : 0;
           return (
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="mr-0.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-                  Milestones:
+                  Checkpoints:
                 </span>
                 {milestones.map((milestone, idx) => {
                   const unlocked = stats.verifiedAmount >= milestone.amount;
@@ -1479,14 +1977,89 @@ export default function Gullak() {
               <span className="tabular-nums-mono text-xs text-ink-muted">
                 {nextMilestone
                   ? `${formatInr(toNext)} to ${nextMilestone.label}`
-                  : 'All milestones unlocked'}
+                  : 'All checkpoints unlocked'}
               </span>
             </div>
           );
         })()}
 
-        {/* Today's Next Cell + Mark Done */}
-        {stats.nextCell && (
+        {/* Challenge Start Date Picker & Today's Day Highlight */}
+        {isChallenge && (
+          <div className="surface-subtle flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <label
+                htmlFor="challenge-start-date"
+                className="font-semibold uppercase tracking-wider text-ink-muted"
+              >
+                Start Date:
+              </label>
+              <input
+                id="challenge-start-date"
+                type="date"
+                value={challengeStartDraft}
+                onChange={(e) => {
+                  setChallengeStartDraft(e.target.value);
+                  setConfirmStartChange(false);
+                }}
+                className="field-input tabular-nums-mono h-[34px] w-auto py-1 text-xs"
+              />
+              {challengeStartDraft && challengeStartDraft !== gullak?.challengeStartDate && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleApplyInlineStartDate}
+                    disabled={saving}
+                    className={confirmStartChange ? 'btn-danger px-2.5 py-1.5 text-xs' : 'btn-primary px-2.5 py-1.5 text-xs'}
+                  >
+                    {confirmStartChange ? 'Confirm Reset & Apply' : 'Apply Date'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChallengeStartDraft(gullak?.challengeStartDate || DEFAULT_CHALLENGE_START);
+                      setConfirmStartChange(false);
+                    }}
+                    className="btn-secondary px-2 py-1.5 text-xs"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+              <span className="tabular-nums-mono rounded border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-muted">
+                {challengeData.isLeap ? '366 days (Leap Year)' : '365 days'}
+              </span>
+            </div>
+
+            {stats.nextCell && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold uppercase tracking-wider text-ink-muted">
+                  {stats.nextCell.status === 'mismatch'
+                    ? 'Resolve:'
+                    : challengeData.todayCell && stats.nextCell.dateStr === todayIst
+                    ? "Today's Day:"
+                    : 'Next Day:'}
+                </span>
+                <span className="tabular-nums-mono rounded border border-accent/60 bg-elevated px-2 py-0.5 font-bold text-ink">
+                  Day {stats.nextCell.dayNumber} · ₹{stats.nextCell.amount}
+                </span>
+                {stats.nextCell.shortDate && (
+                  <span className="text-ink-muted">({stats.nextCell.shortDate})</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => openProofModal(stats.nextCell)}
+                  className="btn-primary px-3 py-1.5 text-xs"
+                >
+                  <Check size={13} />
+                  <span>Mark Done</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Today's Next Cell + Mark Done (Matrix Mode) */}
+        {!isChallenge && stats.nextCell && (
           <div className="surface-subtle flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-semibold uppercase tracking-wider text-ink-muted">
@@ -1518,23 +2091,34 @@ export default function Gullak() {
 
         {/* Value Breakdown Pills + Bulk Actions */}
         <div className="flex flex-col gap-3 border-t border-line pt-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-              Breakdown:
-            </span>
-            {stats.activeDenomList.length > 0 ? (
-              stats.activeDenomList.map(({ denom, count }) => (
-                <span
-                  key={denom}
-                  className="tabular-nums-mono rounded-md border border-line bg-canvas px-2.5 py-1 text-xs text-ink"
-                >
-                  ₹{denom} <span className="text-ink-muted">× {count}</span>
-                </span>
-              ))
-            ) : (
-              <span className="text-xs text-ink-muted">No active notes</span>
-            )}
-          </div>
+          {!isChallenge ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                Breakdown:
+              </span>
+              {stats.activeDenomList.length > 0 ? (
+                stats.activeDenomList.map(({ denom, count }) => (
+                  <span
+                    key={denom}
+                    className="tabular-nums-mono rounded-md border border-line bg-canvas px-2.5 py-1 text-xs text-ink"
+                  >
+                    ₹{denom} <span className="text-ink-muted">× {count}</span>
+                  </span>
+                ))
+              ) : (
+                <span className="text-xs text-ink-muted">No active notes</span>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+              <span>
+                Rule:{' '}
+                <strong className="tabular-nums-mono text-ink">
+                  Day 1 = ₹1, Day 2 = ₹2, … Day {challengeData.isLeap ? '366 = ₹366' : '365 = ₹365'}
+                </strong>
+              </span>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -1551,34 +2135,36 @@ export default function Gullak() {
               </span>
             </button>
 
-            {confirmAction === 'reset' ? (
-              <div className="flex items-center gap-1.5">
+            {!isChallenge && (
+              confirmAction === 'reset' ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleResetPreset}
+                    disabled={saving}
+                    className="btn-primary px-3 py-1.5 text-xs"
+                  >
+                    Confirm Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAction('')}
+                    className="btn-secondary px-2.5 py-1.5 text-xs"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={handleResetPreset}
-                  disabled={saving}
-                  className="btn-primary px-3 py-1.5 text-xs"
+                  onClick={() => setConfirmAction('reset')}
+                  disabled={saving || !gullak}
+                  className="btn-secondary px-3 py-1.5 text-xs"
                 >
-                  Confirm Reset
+                  <RotateCcw size={13} />
+                  <span>Reset Preset</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmAction('')}
-                  className="btn-secondary px-2.5 py-1.5 text-xs"
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmAction('reset')}
-                disabled={saving || !gullak}
-                className="btn-secondary px-3 py-1.5 text-xs"
-              >
-                <RotateCcw size={13} />
-                <span>Reset Preset</span>
-              </button>
+              )
             )}
 
             {confirmAction === 'clear' ? (
@@ -1614,8 +2200,99 @@ export default function Gullak() {
         </div>
       </section>
 
-      {/* Matrix Area: Table Grid vs Row Focus */}
-      {viewMode === 'grid' ? (
+      {/* Main Tracker Area: 365-Day Challenge vs Matrix */}
+      {isChallenge ? (
+        <section className="surface-panel space-y-4 p-5" aria-label="365-Day Savings Challenge grid">
+          {/* Month Filter Bar with Monthly Subtotals */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveMonth('ALL')}
+              className={`tabular-nums-mono inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                activeMonth === 'ALL'
+                  ? 'border-accent bg-accent text-canvas'
+                  : 'border-line bg-canvas text-ink-muted hover:bg-elevated hover:text-ink'
+              }`}
+            >
+              <span>All</span>
+              <span className={activeMonth === 'ALL' ? 'text-canvas/80' : 'text-ink-muted'}>
+                {formatInr(challengeData.totalGoal)}
+              </span>
+            </button>
+
+            {challengeData.monthBuckets.map((bucket) => {
+              const active = activeMonth === bucket.id;
+              const monthDone =
+                bucket.totalDays > 0 && bucket.verifiedDays === bucket.totalDays;
+              return (
+                <button
+                  key={bucket.id}
+                  type="button"
+                  onClick={() => setActiveMonth(bucket.id)}
+                  className={`tabular-nums-mono inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'border-accent bg-accent text-canvas'
+                      : monthDone
+                      ? 'border-success/40 bg-success/10 text-success-light'
+                      : 'border-line bg-canvas text-ink-muted hover:bg-elevated hover:text-ink'
+                  }`}
+                >
+                  <span>{bucket.label}</span>
+                  <span className={active ? 'text-canvas/80' : 'text-ink-muted'}>
+                    {formatInr(bucket.totalAmount)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {(() => {
+            const activeBucket =
+              activeMonth === 'ALL'
+                ? null
+                : challengeData.monthBuckets.find((b) => b.id === activeMonth) || null;
+            const visibleDays = activeBucket ? activeBucket.cells : challengeData.days;
+            const visibleVerified = activeBucket
+              ? activeBucket.verifiedDays
+              : challengeData.verifiedDays;
+            const visibleSaved = activeBucket
+              ? activeBucket.verifiedAmount
+              : challengeData.verifiedAmount;
+            const visibleTotal = activeBucket
+              ? activeBucket.totalAmount
+              : challengeData.totalGoal;
+
+            return (
+              <>
+                <div className="surface-subtle flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                  <span className="font-semibold text-ink">
+                    {activeBucket ? activeBucket.fullLabel : `All ${challengeData.days.length} Days`}
+                    <span className="ml-2 font-normal text-ink-muted">
+                      · Tap any day tile to verify proof or log cash
+                    </span>
+                  </span>
+                  <span className="tabular-nums-mono font-semibold text-ink">
+                    {visibleVerified}/{visibleDays.length} done ·{' '}
+                    <span className="text-success-light">{formatInr(visibleSaved)}</span> /{' '}
+                    {formatInr(visibleTotal)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7 lg:grid-cols-10">
+                  {visibleDays.map((day) => (
+                    <ChallengeDayTile
+                      key={day.cellKey}
+                      cell={day}
+                      isToday={day.dateStr === todayIst}
+                      onOpenProof={openProofModal}
+                    />
+                  ))}
+                </div>
+              </>
+            );
+          })()}
+        </section>
+      ) : viewMode === 'grid' ? (
         <section className="surface-panel overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
             <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
@@ -1805,7 +2482,7 @@ export default function Gullak() {
         </section>
       )}
 
-      {/* Target & Denomination Configurator Modal */}
+      {/* Target & Denomination / 365-Day Challenge Configurator Modal */}
       {configOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
@@ -1819,10 +2496,14 @@ export default function Gullak() {
             <div className="flex items-start justify-between gap-3 border-b border-line pb-3">
               <div>
                 <h2 className="text-base font-bold text-ink">
-                  Target &amp; Denomination Configurator
+                  {configMode === 'challenge365'
+                    ? '365-Day Savings Challenge Setup'
+                    : 'Target & Denomination Configurator'}
                 </h2>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Set your Gullak goal and choose which notes to generate.
+                  {configMode === 'challenge365'
+                    ? 'Save ₹1 on Day 1, ₹2 on Day 2, … up to ₹365 (or ₹366 for leap years).'
+                    : 'Set your Gullak goal and choose which notes to generate.'}
                 </p>
               </div>
               <button
@@ -1835,112 +2516,204 @@ export default function Gullak() {
               </button>
             </div>
 
-            <div>
-              <label
-                htmlFor="gullak-config-target"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
-              >
-                Target Amount (₹)
-              </label>
-              <input
-                id="gullak-config-target"
-                type="number"
-                min={1}
-                required
-                value={configTarget}
-                onChange={(e) => {
-                  setConfigTarget(e.target.value);
+            {/* Mode Switcher */}
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-canvas p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfigMode('matrix');
                   setConfirmRebuild(false);
                 }}
-                className="field-input tabular-nums-mono text-base font-bold"
-              />
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {PRESET_TARGETS.map((preset) => (
-                  <button
-                    key={preset.value}
-                    type="button"
-                    onClick={() => {
-                      setConfigTarget(String(preset.value));
-                      setConfirmRebuild(false);
-                    }}
-                    className={`tabular-nums-mono rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                      Number(configTarget) === preset.value
-                        ? 'border-accent bg-accent text-canvas'
-                        : 'border-line bg-canvas text-ink-muted hover:bg-elevated hover:text-ink'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
+                className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
+                  configMode === 'matrix'
+                    ? 'bg-accent text-canvas'
+                    : 'text-ink-muted hover:bg-elevated hover:text-ink'
+                }`}
+              >
+                Denomination Grid
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfigMode('challenge365');
+                  setConfirmRebuild(false);
+                }}
+                className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
+                  configMode === 'challenge365'
+                    ? 'bg-accent text-canvas'
+                    : 'text-ink-muted hover:bg-elevated hover:text-ink'
+                }`}
+              >
+                365-Day Challenge
+              </button>
             </div>
 
-            <div>
-              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                Notes / Denominations
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {Array.from(new Set([...STANDARD_NOTES, ...configDenoms]))
-                  .sort((a, b) => a - b)
-                  .map((note) => {
-                    const active = configDenoms.includes(note);
-                    return (
+            {configMode === 'challenge365' ? (
+              (() => {
+                const parsedStart = parseChallengeDate(configStartDate);
+                const startYear = parsedStart ? parsedStart.year : 2027;
+                const leap = isLeapYearClient(startYear);
+                const daysCount = leap ? 366 : 365;
+                const totalAmt = (daysCount * (daysCount + 1)) / 2;
+                return (
+                  <div className="space-y-4">
+                    <div>
+                      <label
+                        htmlFor="gullak-config-start-date"
+                        className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+                      >
+                        Start Date
+                      </label>
+                      <input
+                        id="gullak-config-start-date"
+                        type="date"
+                        required
+                        value={configStartDate}
+                        onChange={(e) => {
+                          setConfigStartDate(e.target.value);
+                          setConfirmRebuild(false);
+                        }}
+                        className="field-input tabular-nums-mono text-sm font-semibold"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="surface-subtle px-3.5 py-2.5">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                          Duration
+                        </span>
+                        <p className="tabular-nums-mono mt-0.5 text-lg font-bold text-ink">
+                          {daysCount} Days
+                        </p>
+                        <span className="text-[11px] text-ink-muted">
+                          {leap ? `Leap year (${startYear})` : `Standard year (${startYear})`}
+                        </span>
+                      </div>
+                      <div className="surface-subtle px-3.5 py-2.5">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                          Total Goal
+                        </span>
+                        <p className="tabular-nums-mono mt-0.5 text-lg font-bold text-success-light">
+                          {formatInr(totalAmt)}
+                        </p>
+                        <span className="text-[11px] text-ink-muted">
+                          ₹1 → ₹{daysCount}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
+              <>
+                <div>
+                  <label
+                    htmlFor="gullak-config-target"
+                    className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+                  >
+                    Target Amount (₹)
+                  </label>
+                  <input
+                    id="gullak-config-target"
+                    type="number"
+                    min={1}
+                    required
+                    value={configTarget}
+                    onChange={(e) => {
+                      setConfigTarget(e.target.value);
+                      setConfirmRebuild(false);
+                    }}
+                    className="field-input tabular-nums-mono text-base font-bold"
+                  />
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {PRESET_TARGETS.map((preset) => (
                       <button
-                        key={note}
+                        key={preset.value}
                         type="button"
-                        onClick={() => handleToggleDenom(note)}
-                        className={`tabular-nums-mono rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                          active
+                        onClick={() => {
+                          setConfigTarget(String(preset.value));
+                          setConfirmRebuild(false);
+                        }}
+                        className={`tabular-nums-mono rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                          Number(configTarget) === preset.value
                             ? 'border-accent bg-accent text-canvas'
                             : 'border-line bg-canvas text-ink-muted hover:bg-elevated hover:text-ink'
                         }`}
                       >
-                        ₹{note}
+                        {preset.label}
                       </button>
-                    );
-                  })}
-              </div>
-            </div>
+                    ))}
+                  </div>
+                </div>
 
-            <div>
-              <label
-                htmlFor="gullak-custom-note"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
-              >
-                Add Custom Note
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="gullak-custom-note"
-                  type="number"
-                  min={1}
-                  value={customNoteInput}
-                  onChange={(e) => setCustomNoteInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddCustomNote();
-                    }
-                  }}
-                  placeholder="e.g. 150 or 250"
-                  className="field-input tabular-nums-mono py-2 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddCustomNote}
-                  disabled={!customNoteInput || Number(customNoteInput) <= 0}
-                  className="btn-secondary shrink-0 px-3 py-2 text-xs"
-                >
-                  <Plus size={14} />
-                  <span>Add</span>
-                </button>
-              </div>
-            </div>
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                    Notes / Denominations
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Array.from(new Set([...STANDARD_NOTES, ...configDenoms]))
+                      .sort((a, b) => a - b)
+                      .map((note) => {
+                        const active = configDenoms.includes(note);
+                        return (
+                          <button
+                            key={note}
+                            type="button"
+                            onClick={() => handleToggleDenom(note)}
+                            className={`tabular-nums-mono rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                              active
+                                ? 'border-accent bg-accent text-canvas'
+                                : 'border-line bg-canvas text-ink-muted hover:bg-elevated hover:text-ink'
+                            }`}
+                          >
+                            ₹{note}
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="gullak-custom-note"
+                    className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+                  >
+                    Add Custom Note
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="gullak-custom-note"
+                      type="number"
+                      min={1}
+                      value={customNoteInput}
+                      onChange={(e) => setCustomNoteInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCustomNote();
+                        }
+                      }}
+                      placeholder="e.g. 150 or 250"
+                      className="field-input tabular-nums-mono py-2 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustomNote}
+                      disabled={!customNoteInput || Number(customNoteInput) <= 0}
+                      className="btn-secondary shrink-0 px-3 py-2 text-xs"
+                    >
+                      <Plus size={14} />
+                      <span>Add</span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
 
             {confirmRebuild && (
               <div className="rounded-lg border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs text-danger-light">
-                You have {stats.verifiedCells} verified and {stats.mismatchCells} mismatched cells.
-                Rebuilding will reset all cell states. Click &ldquo;Confirm Rebuild&rdquo; to continue.
+                You have {stats.verifiedCells} verified and {stats.mismatchCells} mismatched entries.
+                Switching / rebuilding will clear all proofs and reset progress. Click &ldquo;Confirm Rebuild&rdquo; to continue.
               </div>
             )}
 
@@ -1955,13 +2728,20 @@ export default function Gullak() {
               </button>
               <button
                 type="submit"
-                disabled={saving || !configTarget || Number(configTarget) <= 0 || configDenoms.length === 0}
+                disabled={
+                  saving ||
+                  (configMode === 'challenge365'
+                    ? !parseChallengeDate(configStartDate)
+                    : !configTarget || Number(configTarget) <= 0 || configDenoms.length === 0)
+                }
                 className={confirmRebuild ? 'btn-danger px-4 py-2 text-xs' : 'btn-primary px-4 py-2 text-xs'}
               >
                 {saving
-                  ? 'Rebuilding…'
+                  ? 'Building…'
                   : confirmRebuild
                   ? 'Confirm Rebuild'
+                  : configMode === 'challenge365'
+                  ? 'Start 365-Day Challenge'
                   : 'Apply & Rebuild Matrix'}
               </button>
             </div>
@@ -1983,7 +2763,7 @@ export default function Gullak() {
             <div className="flex items-start justify-between gap-3 border-b border-line pb-3">
               <div>
                 <h2 className="text-base font-bold text-ink">
-                  Payment Proof — R{proofCell.row + 1}:C{proofCell.col + 1}
+                  Payment Proof — {getCellModalTitle(proofCell, gullak?.mode)}
                 </h2>
                 <p className="mt-0.5 text-xs text-ink-muted">
                   Expected Amount:{' '}

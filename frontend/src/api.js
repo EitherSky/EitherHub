@@ -192,6 +192,13 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  verifyGullak: (adminKey, payload) =>
+    request('/api/gullak/verify', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
+
   checkAllGullak: (adminKey, verified) =>
     request('/api/gullak/check-all', {
       method: 'POST',

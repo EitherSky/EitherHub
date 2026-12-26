@@ -345,11 +345,102 @@ async function getOrSeedState() {
   return state;
 }
 
+const DATE_STR_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isLeapYear(year) {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+function parseUtcDateStr(dateStr) {
+  const match = DATE_STR_REGEX.exec(String(dateStr || '').trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utc.getUTCFullYear() !== year ||
+    utc.getUTCMonth() !== month - 1 ||
+    utc.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day, utc };
+}
+
+function addDaysToDateStr(dateStr, offsetDays) {
+  const parsed = parseUtcDateStr(dateStr);
+  if (!parsed) return '';
+  const target = new Date(parsed.utc.getTime() + offsetDays * 86400000);
+  return target.toISOString().slice(0, 10);
+}
+
+function getDefaultChallengeStartDate() {
+  const todayIst = getIstDateKey();
+  const year = Number(todayIst.slice(0, 4));
+  return `${year + 1}-01-01`;
+}
+
+function generateChallenge365(rawStartDate, isLeapOverride) {
+  const startDate =
+    typeof rawStartDate === 'string' && rawStartDate.trim()
+      ? rawStartDate.trim()
+      : getDefaultChallengeStartDate();
+
+  const parsed = parseUtcDateStr(startDate);
+  if (!parsed) {
+    return { error: 'startDate must be a valid calendar date in YYYY-MM-DD format.' };
+  }
+
+  const leap = typeof isLeapOverride === 'boolean' ? isLeapOverride : isLeapYear(parsed.year);
+  const totalDays = leap ? 366 : 365;
+  const targetAmount = (totalDays * (totalDays + 1)) / 2;
+
+  const cells = Array.from({ length: totalDays }, (_, i) => {
+    const dayNumber = i + 1;
+    return {
+      row: i,
+      col: 0,
+      cellKey: `D${String(dayNumber).padStart(3, '0')}`,
+      dayNumber,
+      dateStr: addDaysToDateStr(startDate, i),
+      amount: dayNumber,
+      actualAmount: null,
+      proofNote: '',
+      utr: '',
+      proofId: null,
+      hasProofImage: false,
+      proofHash: '',
+      status: 'pending',
+      mismatchDiff: 0,
+      verified: false,
+      completedAt: null,
+    };
+  });
+
+  return {
+    mode: 'challenge365',
+    challengeStartDate: startDate,
+    isLeapYear: leap,
+    rows: totalDays,
+    cols: 1,
+    targetAmount,
+    allowedDenominations: [],
+    cells,
+  };
+}
+
+function resolveCellKey(cell) {
+  if (cell?.cellKey) return String(cell.cellKey).trim();
+  return `R${cell.row + 1}:C${cell.col + 1}`;
+}
+
 function serializeState(doc) {
   const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
   delete obj.discordWebhookUrl;
   const todayKey = getIstDateKey();
   const cells = Array.isArray(obj.cells) ? obj.cells : [];
+  const mode = obj.mode === 'challenge365' ? 'challenge365' : 'matrix';
   const verifiedToday = cells.some(
     (cell) =>
       cell.verified &&
@@ -361,6 +452,9 @@ function serializeState(doc) {
 
   return {
     ...obj,
+    mode,
+    challengeStartDate: obj.challengeStartDate || '',
+    isLeapYear: mode === 'challenge365' ? cells.length === 366 : false,
     nagEnabled: obj.nagEnabled !== false,
     pausedToday: obj.nagPausedDate === todayKey,
     verifiedToday,
@@ -378,45 +472,82 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-// PATCH /api/gullak/cell (admin-only)
-router.patch('/cell', async (req, res, next) => {
+// Shared cell update / verification handler supporting both matrix (row/col) and challenge365 (cellKey D001-D366)
+async function handleCellUpdate(req, res, next, forceVerify = false) {
   try {
     const body = req.body || {};
-    const row = Number(body.row);
-    const col = Number(body.col);
-
     const state = await getOrSeedState();
-    const maxRows = state.rows || DEFAULT_ROWS;
-    const maxCols = state.cols || DEFAULT_COLS;
+    const rawCellKey =
+      typeof body.cellKey === 'string' ? body.cellKey.trim().toUpperCase() : '';
+    const isChallenge = state.mode === 'challenge365';
 
-    if (!Number.isInteger(row) || row < 0 || row >= maxRows) {
-      return res.status(400).json({ error: `row must be an integer between 0 and ${maxRows - 1}.` });
-    }
-    if (!Number.isInteger(col) || col < 0 || col >= maxCols) {
-      return res.status(400).json({ error: `col must be an integer between 0 and ${maxCols - 1}.` });
+    let cell = null;
+    let row = Number(body.row);
+    let col = Number(body.col);
+
+    if (rawCellKey) {
+      cell = state.cells.find(
+        (item) => item.cellKey && item.cellKey.toUpperCase() === rawCellKey
+      );
+      if (!cell && /^D(\d{1,3})$/.test(rawCellKey)) {
+        const dayNum = Number(rawCellKey.slice(1));
+        cell = state.cells.find((item) => Number(item.dayNumber) === dayNum);
+      }
+      if (!cell && /^R(\d+):?C(\d+)$/.test(rawCellKey)) {
+        const match = /^R(\d+):?C(\d+)$/.exec(rawCellKey);
+        row = Number(match[1]) - 1;
+        col = Number(match[2]) - 1;
+        cell = state.cells.find((item) => item.row === row && item.col === col);
+      }
+      if (!cell) {
+        return res.status(404).json({ error: `Cell ${rawCellKey} not found.` });
+      }
+      row = cell.row;
+      col = cell.col;
+    } else {
+      const maxRows = Math.max(state.rows || DEFAULT_ROWS, state.cells.length);
+      const maxCols = Math.max(state.cols || DEFAULT_COLS, 1);
+
+      if (!Number.isInteger(row) || row < 0 || row >= maxRows) {
+        return res
+          .status(400)
+          .json({ error: `row must be an integer between 0 and ${maxRows - 1}.` });
+      }
+      if (!Number.isInteger(col) || col < 0 || col >= maxCols) {
+        return res
+          .status(400)
+          .json({ error: `col must be an integer between 0 and ${maxCols - 1}.` });
+      }
+
+      cell = state.cells.find((item) => item.row === row && item.col === col);
+      if (!cell) {
+        if (isChallenge) {
+          return res.status(404).json({ error: `Day cell (${row}, ${col}) not found.` });
+        }
+        state.cells.push({
+          row,
+          col,
+          cellKey: '',
+          dayNumber: null,
+          dateStr: '',
+          amount: 0,
+          actualAmount: null,
+          proofNote: '',
+          utr: '',
+          proofId: null,
+          hasProofImage: false,
+          proofHash: '',
+          status: 'pending',
+          mismatchDiff: 0,
+          verified: false,
+          completedAt: null,
+        });
+        cell = state.cells[state.cells.length - 1];
+      }
     }
 
-    let cell = state.cells.find((item) => item.row === row && item.col === col);
-    if (!cell) {
-      state.cells.push({
-        row,
-        col,
-        amount: 0,
-        actualAmount: null,
-        proofNote: '',
-        utr: '',
-        proofId: null,
-        hasProofImage: false,
-        proofHash: '',
-        status: 'pending',
-        mismatchDiff: 0,
-        verified: false,
-        completedAt: null,
-      });
-      cell = state.cells[state.cells.length - 1];
-    }
-
-    const cellKey = `R${row + 1}:C${col + 1}`;
+    const cellKey = resolveCellKey(cell);
+    const verifyFlag = forceVerify ? body.verified !== false : body.verified;
     let changed = false;
 
     if (body.amount !== undefined) {
@@ -437,7 +568,7 @@ router.patch('/cell', async (req, res, next) => {
       }
     }
 
-    if (body.verified === true) {
+    if (verifyFlag === true) {
       if (!(Number(cell.amount) > 0)) {
         return res.status(400).json({ error: 'Cannot verify a zero-amount cell.' });
       }
@@ -484,7 +615,7 @@ router.patch('/cell', async (req, res, next) => {
         );
         if (dupImageCell) {
           return res.status(400).json({
-            error: `Duplicate screenshot already used on R${dupImageCell.row + 1}:C${dupImageCell.col + 1}.`,
+            error: `Duplicate screenshot already used on ${resolveCellKey(dupImageCell)}.`,
           });
         }
 
@@ -509,7 +640,7 @@ router.patch('/cell', async (req, res, next) => {
         );
         if (dupUtrCell) {
           return res.status(400).json({
-            error: `Duplicate UTR ${validatedUtr} already used on R${dupUtrCell.row + 1}:C${dupUtrCell.col + 1}.`,
+            error: `Duplicate UTR ${validatedUtr} already used on ${resolveCellKey(dupUtrCell)}.`,
           });
         }
 
@@ -536,7 +667,7 @@ router.patch('/cell', async (req, res, next) => {
         );
         if (dupNoteCell) {
           return res.status(400).json({
-            error: `Duplicate UTR / proof note already used on R${dupNoteCell.row + 1}:C${dupNoteCell.col + 1}.`,
+            error: `Duplicate UTR / proof note already used on ${resolveCellKey(dupNoteCell)}.`,
           });
         }
       }
@@ -602,7 +733,7 @@ router.patch('/cell', async (req, res, next) => {
         });
       }
       changed = true;
-    } else if (body.verified === false) {
+    } else if (verifyFlag === false) {
       if (cell.proofId) {
         await GullakProof.deleteMany({ _id: cell.proofId });
       }
@@ -626,7 +757,7 @@ router.patch('/cell', async (req, res, next) => {
       changed = true;
     }
 
-    if (!changed && body.amount === undefined && body.verified === undefined) {
+    if (!changed && body.amount === undefined && verifyFlag === undefined) {
       return res.status(400).json({ error: 'Provide verified or amount to update.' });
     }
 
@@ -637,7 +768,13 @@ router.patch('/cell', async (req, res, next) => {
   } catch (err) {
     return next(err);
   }
-});
+}
+
+// PATCH /api/gullak/cell (admin-only)
+router.patch('/cell', (req, res, next) => handleCellUpdate(req, res, next, false));
+
+// POST /api/gullak/verify (admin-only) — dedicated verify endpoint supporting cellKey (D001-D366) & row/col
+router.post('/verify', (req, res, next) => handleCellUpdate(req, res, next, true));
 
 // POST /api/gullak/check-all (admin-only)
 router.post('/check-all', async (req, res, next) => {
@@ -680,6 +817,8 @@ router.post('/reset', async (req, res, next) => {
   try {
     await GullakProof.deleteMany({});
     const state = await getOrSeedState();
+    state.mode = 'matrix';
+    state.challengeStartDate = '';
     state.rows = DEFAULT_ROWS;
     state.cols = DEFAULT_COLS;
     state.targetAmount = DEFAULT_TARGET;
@@ -705,8 +844,11 @@ router.post('/clear', async (req, res, next) => {
   try {
     await GullakProof.deleteMany({});
     const state = await getOrSeedState();
+    const isChallenge = state.mode === 'challenge365';
     for (const cell of state.cells) {
-      cell.amount = 0;
+      if (!isChallenge) {
+        cell.amount = 0;
+      }
       cell.actualAmount = null;
       cell.proofNote = '';
       cell.utr = '';
@@ -776,6 +918,36 @@ router.post('/toggle-nag', async (req, res, next) => {
 router.post('/configure', async (req, res, next) => {
   try {
     const body = req.body || {};
+    const requestedMode = body.mode === 'challenge365' ? 'challenge365' : 'matrix';
+
+    if (requestedMode === 'challenge365') {
+      const generated = generateChallenge365(body.startDate, body.isLeapYear);
+      if (generated.error) {
+        return res.status(400).json({ error: generated.error });
+      }
+
+      await GullakProof.deleteMany({});
+      const state = await getOrSeedState();
+      state.mode = 'challenge365';
+      state.challengeStartDate = generated.challengeStartDate;
+      state.rows = generated.rows;
+      state.cols = generated.cols;
+      state.targetAmount = generated.targetAmount;
+      state.allowedDenominations = [];
+      state.cells = generated.cells;
+
+      appendLog(state, {
+        cellKey: 'CONFIG',
+        amount: state.targetAmount,
+        action: 'configured',
+        proofNote: `${generated.rows}-Day Challenge starting ${generated.challengeStartDate}`,
+      });
+
+      state.updatedAt = new Date();
+      await state.save();
+      return res.json({ state: serializeState(state) });
+    }
+
     const targetAmount = Number(body.targetAmount);
     const allowedDenominations = Array.isArray(body.allowedDenominations)
       ? body.allowedDenominations
@@ -788,6 +960,8 @@ router.post('/configure', async (req, res, next) => {
 
     await GullakProof.deleteMany({});
     const state = await getOrSeedState();
+    state.mode = 'matrix';
+    state.challengeStartDate = '';
     state.rows = generated.rows;
     state.cols = generated.cols;
     state.targetAmount = Math.round(targetAmount);

@@ -4,6 +4,9 @@ const gullakCellSchema = new mongoose.Schema(
   {
     row: { type: Number, required: true, min: 0 },
     col: { type: Number, required: true, min: 0 },
+    cellKey: { type: String, default: '', trim: true, maxlength: 32 },
+    dayNumber: { type: Number, default: null },
+    dateStr: { type: String, default: '', trim: true, maxlength: 16 },
     amount: { type: Number, default: 0, min: 0 },
     actualAmount: { type: Number, default: null },
     proofNote: { type: String, default: '', trim: true, maxlength: 500 },
@@ -48,11 +51,22 @@ const gullakStateSchema = new mongoose.Schema(
       trim: true,
       maxlength: 120,
     },
+    mode: {
+      type: String,
+      enum: ['matrix', 'challenge365'],
+      default: 'matrix',
+    },
+    challengeStartDate: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 16,
+    },
     rows: {
       type: Number,
       default: 10,
       min: 1,
-      max: 200,
+      max: 400,
     },
     cols: {
       type: Number,
