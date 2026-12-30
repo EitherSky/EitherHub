@@ -740,7 +740,6 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
         if (dupHashErr) {
           return res.status(400).json({ error: dupHashErr });
         }
-        }
 
         // Check duplicate UTR against other cells and GullakProof collection
         const dupUtrCell = state.cells.find(
