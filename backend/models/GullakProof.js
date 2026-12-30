@@ -24,6 +24,19 @@ const gullakProofSchema = new mongoose.Schema(
       maxlength: 32,
       index: true,
     },
+    cashType: {
+      type: String,
+      enum: ['note', 'coin', 'plain'],
+      default: 'plain',
+    },
+    serialNumber: {
+      type: String,
+      default: '',
+      trim: true,
+      uppercase: true,
+      maxlength: 16,
+      index: { sparse: true },
+    },
     mimeType: {
       type: String,
       required: true,

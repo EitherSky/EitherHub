@@ -169,6 +169,8 @@ function generateConfiguredMatrix(targetAmount, rawDenoms) {
         actualAmount: null,
         proofNote: '',
         utr: '',
+        cashType: 'plain',
+        serialNumber: '',
         proofId: null,
         hasProofImage: false,
         proofHash: '',
@@ -221,6 +223,8 @@ function createDefaultCells() {
         actualAmount: null,
         proofNote: '',
         utr: '',
+        cashType: 'plain',
+        serialNumber: '',
         proofId: null,
         hasProofImage: false,
         proofHash: '',
@@ -292,6 +296,43 @@ function extractAndValidateUtr(proofNote) {
   return { valid: true, utr };
 }
 
+function normalizeAndValidateSerial(rawSerial) {
+  const normalized = String(rawSerial || '')
+    .replace(/[\s-]+/g, '')
+    .toUpperCase();
+  if (!/^[0-9][A-Z]{2}[0-9]{6}$/.test(normalized)) {
+    return {
+      valid: false,
+      error:
+        'Invalid currency note serial number. Expected format like 9WL163800 (1 digit + 2 letters + 6 digits).',
+    };
+  }
+  return { valid: true, serialNumber: normalized };
+}
+
+async function findDuplicateProofHash(state, row, col, cellKey, proofHash) {
+  const dupImageCell = state.cells.find(
+    (item) =>
+      (item.row !== row || item.col !== col) &&
+      item.proofHash &&
+      item.proofHash === proofHash
+  );
+  if (dupImageCell) {
+    return `Duplicate screenshot/photo already used on R${dupImageCell.row + 1}:C${dupImageCell.col + 1}.`;
+  }
+
+  const dupProofDoc = await GullakProof.findOne({
+    proofHash,
+    cellKey: { $ne: cellKey },
+  })
+    .select('cellKey')
+    .lean();
+  if (dupProofDoc) {
+    return `Duplicate screenshot/photo already used on ${dupProofDoc.cellKey}.`;
+  }
+  return '';
+}
+
 function appendLog(
   state,
   {
@@ -302,6 +343,8 @@ function appendLog(
     action,
     proofNote = '',
     utr = '',
+    cashType = 'plain',
+    serialNumber = '',
     proofId = null,
     hasProofImage = false,
     proofHash = '',
@@ -315,6 +358,8 @@ function appendLog(
     action,
     proofNote: String(proofNote || '').trim().slice(0, 500),
     utr: String(utr || '').trim().slice(0, 32),
+    cashType: ['note', 'coin', 'plain'].includes(cashType) ? cashType : 'plain',
+    serialNumber: String(serialNumber || '').trim().toUpperCase().slice(0, 16),
     proofId: proofId || null,
     hasProofImage: Boolean(hasProofImage),
     proofHash: String(proofHash || '').trim().slice(0, 128),
@@ -534,6 +579,8 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
           actualAmount: null,
           proofNote: '',
           utr: '',
+          cashType: 'plain',
+          serialNumber: '',
           proofId: null,
           hasProofImage: false,
           proofHash: '',
@@ -581,16 +628,92 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
       }
 
       const paidInCash = body.paidInCash === true;
+      const cashType = paidInCash
+        ? ['note', 'coin', 'plain'].includes(body.cashType)
+          ? body.cashType
+          : 'plain'
+        : 'plain';
       const proofNote = typeof body.proofNote === 'string' ? body.proofNote.trim().slice(0, 500) : '';
       const isDescriptiveCashNote = proofNote.length >= 5 && /[a-zA-Z]{3,}/.test(proofNote);
 
       let validatedImage = null;
       let validatedUtr = '';
+      let validatedSerial = '';
 
       if (paidInCash) {
-        if (!isDescriptiveCashNote) {
+        if (cashType === 'note') {
+          const imgCheck = validateAndHashProofImage(body.proofImage);
+          if (!imgCheck.valid) {
+            return res.status(400).json({ error: imgCheck.error });
+          }
+          const dupHashErr = await findDuplicateProofHash(
+            state,
+            row,
+            col,
+            cellKey,
+            imgCheck.proofHash
+          );
+          if (dupHashErr) {
+            return res.status(400).json({ error: dupHashErr });
+          }
+          validatedImage = imgCheck;
+
+          const serialCheck = normalizeAndValidateSerial(body.serialNumber);
+          if (!serialCheck.valid) {
+            return res.status(400).json({ error: serialCheck.error });
+          }
+          validatedSerial = serialCheck.serialNumber;
+
+          const dupSerialCell = state.cells.find(
+            (item) =>
+              (item.row !== row || item.col !== col) &&
+              item.serialNumber &&
+              item.serialNumber.toUpperCase() === validatedSerial
+          );
+          if (dupSerialCell) {
+            return res.status(409).json({
+              error: 'This currency note serial number was already used.',
+            });
+          }
+
+          const dupSerialDoc = await GullakProof.findOne({
+            serialNumber: validatedSerial,
+            cellKey: { $ne: cellKey },
+          })
+            .select('cellKey')
+            .lean();
+          if (dupSerialDoc) {
+            return res.status(409).json({
+              error: 'This currency note serial number was already used.',
+            });
+          }
+        } else if (cashType === 'coin') {
+          const imgCheck = validateAndHashProofImage(body.proofImage);
+          if (!imgCheck.valid) {
+            return res.status(400).json({ error: imgCheck.error });
+          }
+          const dupHashErr = await findDuplicateProofHash(
+            state,
+            row,
+            col,
+            cellKey,
+            imgCheck.proofHash
+          );
+          if (dupHashErr) {
+            return res.status(400).json({ error: dupHashErr });
+          }
+          validatedImage = imgCheck;
+
+          if (!isDescriptiveCashNote) {
+            return res.status(400).json({
+              error:
+                'Coin photo mode requires a descriptive note (at least 5 characters, e.g. "Day 1 coin in gullak").',
+            });
+          }
+        } else if (!isDescriptiveCashNote) {
           return res.status(400).json({
-            error: 'Cash mode requires a descriptive note (at least 5 characters, e.g. "Cash note in box").',
+            error:
+              'Cash mode requires a descriptive note (at least 5 characters, e.g. "Cash note in box").',
           });
         }
       } else {
@@ -607,28 +730,16 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
         validatedUtr = utrCheck.utr;
 
         // Check duplicate proofHash against other cells and GullakProof collection
-        const dupImageCell = state.cells.find(
-          (item) =>
-            (item.row !== row || item.col !== col) &&
-            item.proofHash &&
-            item.proofHash === validatedImage.proofHash
+        const dupHashErr = await findDuplicateProofHash(
+          state,
+          row,
+          col,
+          cellKey,
+          validatedImage.proofHash
         );
-        if (dupImageCell) {
-          return res.status(400).json({
-            error: `Duplicate screenshot already used on ${resolveCellKey(dupImageCell)}.`,
-          });
+        if (dupHashErr) {
+          return res.status(400).json({ error: dupHashErr });
         }
-
-        const dupProofDoc = await GullakProof.findOne({
-          proofHash: validatedImage.proofHash,
-          cellKey: { $ne: cellKey },
-        })
-          .select('cellKey')
-          .lean();
-        if (dupProofDoc) {
-          return res.status(400).json({
-            error: `Duplicate screenshot already used on ${dupProofDoc.cellKey}.`,
-          });
         }
 
         // Check duplicate UTR against other cells and GullakProof collection
@@ -679,6 +790,8 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
           cellKey,
           proofHash: validatedImage.proofHash,
           utr: validatedUtr,
+          cashType,
+          serialNumber: validatedSerial,
           mimeType: validatedImage.mimeType,
           imageData: validatedImage.imageData,
         });
@@ -690,10 +803,14 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
       const expectedAmount = Number(cell.amount) || 0;
       const roundedActual = Math.round(actualAmount);
       const diff = roundedActual - expectedAmount;
+      const effectiveProofNote =
+        proofNote || (cashType === 'note' && validatedSerial ? `Cash note ${validatedSerial}` : '');
 
       cell.actualAmount = roundedActual;
-      cell.proofNote = proofNote;
+      cell.proofNote = effectiveProofNote;
       cell.utr = validatedUtr;
+      cell.cashType = cashType;
+      cell.serialNumber = validatedSerial;
       cell.proofId = savedProofId;
       cell.hasProofImage = Boolean(savedProofId);
       cell.proofHash = validatedImage ? validatedImage.proofHash : '';
@@ -709,8 +826,10 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
           actualAmount: roundedActual,
           mismatchDiff: 0,
           action: 'verified',
-          proofNote,
+          proofNote: effectiveProofNote,
           utr: validatedUtr,
+          cashType,
+          serialNumber: validatedSerial,
           proofId: savedProofId,
           hasProofImage: Boolean(savedProofId),
           proofHash: cell.proofHash,
@@ -725,8 +844,10 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
           actualAmount: roundedActual,
           mismatchDiff: diff,
           action: 'mismatch',
-          proofNote,
+          proofNote: effectiveProofNote,
           utr: validatedUtr,
+          cashType,
+          serialNumber: validatedSerial,
           proofId: savedProofId,
           hasProofImage: Boolean(savedProofId),
           proofHash: cell.proofHash,
@@ -745,6 +866,8 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
       cell.mismatchDiff = 0;
       cell.proofNote = '';
       cell.utr = '';
+      cell.cashType = 'plain';
+      cell.serialNumber = '';
       cell.proofId = null;
       cell.hasProofImage = false;
       cell.proofHash = '';
@@ -852,6 +975,8 @@ router.post('/clear', async (req, res, next) => {
       cell.actualAmount = null;
       cell.proofNote = '';
       cell.utr = '';
+      cell.cashType = 'plain';
+      cell.serialNumber = '';
       cell.proofId = null;
       cell.hasProofImage = false;
       cell.proofHash = '';

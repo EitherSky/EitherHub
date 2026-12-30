@@ -145,6 +145,14 @@ async function computeFileSha256(file) {
 
 const UTR_EXTRACT_REGEX = /(?:utr|txn\s*id|ref(?:erence)?(?:\s*no\.?)?)[:\s-]*(\d{12})/i;
 const STRICT_UTR_REGEX = /\b\d{12}\b/;
+const NOTE_SERIAL_EXTRACT_REGEX = /\b([0-9][A-Z]{2}[\s-]?[0-9]{6})\b/i;
+const STRICT_NOTE_SERIAL_REGEX = /^[0-9][A-Z]{2}[0-9]{6}$/;
+
+function normalizeSerial(raw) {
+  return String(raw || '')
+    .replace(/[\s-]+/g, '')
+    .toUpperCase();
+}
 
 function isDescriptiveCashNote(note) {
   const trimmed = String(note || '').trim();
@@ -330,6 +338,41 @@ async function validateProofImageOcr(file, expectedAmount, actualAmount) {
     }
 
     return { valid: true, extractedText: combinedText, extractedUtr, error: '' };
+  } finally {
+    await worker.terminate();
+  }
+}
+
+async function scanNotePhotoOcr(file, expectedAmount, actualAmount) {
+  const { fullDataUrl, middleBandDataUrl } = await preprocessImageForOcr(file);
+  const { createWorker } = await import('tesseract.js');
+  const worker = await createWorker('eng');
+  try {
+    const pass1 = await worker.recognize(fullDataUrl);
+    const pass1Text = String(pass1?.data?.text || '').trim();
+    let combinedText = pass1Text;
+
+    let serialMatch = NOTE_SERIAL_EXTRACT_REGEX.exec(pass1Text);
+    if (!serialMatch) {
+      await worker.setParameters({ tessedit_pageseg_mode: '11' });
+      const pass2 = await worker.recognize(middleBandDataUrl);
+      const pass2Text = String(pass2?.data?.text || '').trim();
+      combinedText = [pass1Text, pass2Text].filter(Boolean).join('\n---\n');
+      serialMatch = NOTE_SERIAL_EXTRACT_REGEX.exec(combinedText);
+    }
+
+    const extractedSerial = serialMatch ? normalizeSerial(serialMatch[1]) : '';
+    const denominationMatched =
+      textContainsAmount(combinedText, expectedAmount) ||
+      (Number.isFinite(Number(actualAmount)) &&
+        Number(actualAmount) !== expectedAmount &&
+        textContainsAmount(combinedText, actualAmount));
+
+    return {
+      extractedSerial,
+      extractedText: combinedText,
+      denominationMatched,
+    };
   } finally {
     await worker.terminate();
   }
@@ -624,6 +667,9 @@ export default function Gullak() {
   const [ocrValid, setOcrValid] = useState(true);
   const [ocrExtractedText, setOcrExtractedText] = useState('');
   const [paidInCash, setPaidInCash] = useState(false);
+  const [cashType, setCashType] = useState('note'); // 'note' | 'coin' | 'plain'
+  const [serialNumberInput, setSerialNumberInput] = useState('');
+  const [noteDenomHint, setNoteDenomHint] = useState('');
   const [proofCache, setProofCache] = useState({});
   const [loadingProofKey, setLoadingProofKey] = useState('');
   const scanIdRef = useRef(0);
@@ -800,6 +846,8 @@ export default function Gullak() {
                 : Number(cell.actualAmount),
             proofNote: cell.proofNote || '',
             utr: cell.utr || '',
+            cashType: cell.cashType || 'plain',
+            serialNumber: cell.serialNumber || '',
             proofId: cell.proofId || null,
             hasProofImage: Boolean(cell.hasProofImage || cell.proofId || cell.proofImage),
             proofImage: cell.proofImage || '',
@@ -1087,6 +1135,9 @@ export default function Gullak() {
       setOcrValid(true);
       setOcrExtractedText('');
       setPaidInCash(false);
+      setCashType(cell.cashType && cell.cashType !== 'plain' ? cell.cashType : 'note');
+      setSerialNumberInput(cell.serialNumber || '');
+      setNoteDenomHint('');
 
       if (!initialImg && cacheKey) {
         const fetched = await fetchProofImage(cacheKey);
@@ -1105,6 +1156,7 @@ export default function Gullak() {
     const scanId = ++scanIdRef.current;
     setProofImageError('');
     setOcrExtractedText('');
+    setNoteDenomHint('');
     setOcrScanning(true);
     setOcrValid(false);
     try {
@@ -1123,9 +1175,40 @@ export default function Gullak() {
         setProofImageInput('');
         setProofHashInput('');
         setProofImageError(
-          `Duplicate screenshot already used on ${getCellDisplayKey(dupCell, gullak?.mode)}.`
+          `Duplicate photo/screenshot already used on ${getCellDisplayKey(dupCell, gullak?.mode)}.`
         );
         setOcrValid(false);
+        return;
+      }
+
+      if (paidInCash && cashType === 'coin') {
+        const compressedDataUrl = await compressImageToDataUrl(file);
+        if (scanId !== scanIdRef.current) return;
+        setProofImageInput(compressedDataUrl);
+        setProofHashInput(hash);
+        setOcrValid(true);
+        return;
+      }
+
+      if (paidInCash && cashType === 'note') {
+        const [compressedDataUrl, noteResult] = await Promise.all([
+          compressImageToDataUrl(file),
+          scanNotePhotoOcr(file, proofCell.amount, actualAmountInput),
+        ]);
+        if (scanId !== scanIdRef.current) return;
+
+        setProofImageInput(compressedDataUrl);
+        setProofHashInput(hash);
+        setOcrExtractedText(noteResult.extractedText || '');
+        if (noteResult.extractedSerial) {
+          setSerialNumberInput(noteResult.extractedSerial);
+        }
+        if (!noteResult.denominationMatched) {
+          setNoteDenomHint(
+            `Denomination ₹${proofCell.amount} not clearly read — verify serial number manually.`
+          );
+        }
+        setOcrValid(true);
         return;
       }
 
@@ -1148,7 +1231,7 @@ export default function Gullak() {
       setProofImageInput('');
       setProofHashInput('');
       setOcrValid(false);
-      setProofImageError(err.message || 'Failed to scan screenshot.');
+      setProofImageError(err.message || 'Failed to scan image.');
     } finally {
       if (scanId === scanIdRef.current) {
         setOcrScanning(false);
@@ -1164,13 +1247,22 @@ export default function Gullak() {
     if (actualAmountInput === '' || !Number.isFinite(actualNum) || actualNum < 0) return;
 
     const trimmedNote = proofNoteInput.trim();
+    const normalizedSerial = normalizeSerial(serialNumberInput);
+
     if (paidInCash) {
-      if (!isDescriptiveCashNote(trimmedNote)) return;
-    } else {
-      if (!proofImageInput || !ocrValid || !STRICT_UTR_REGEX.test(trimmedNote)) return;
+      if (cashType === 'note') {
+        if (!proofImageInput || !STRICT_NOTE_SERIAL_REGEX.test(normalizedSerial)) return;
+      } else if (cashType === 'coin') {
+        if (!proofImageInput || !isDescriptiveCashNote(trimmedNote)) return;
+      } else if (!isDescriptiveCashNote(trimmedNote)) {
+        return;
+      }
+    } else if (!proofImageInput || !ocrValid || !STRICT_UTR_REGEX.test(trimmedNote)) {
+      return;
     }
 
     const cellKey = getCellDisplayKey(proofCell, gullak?.mode);
+    const useImage = !paidInCash || cashType === 'note' || cashType === 'coin';
     setSaving(true);
     setError('');
     try {
@@ -1180,10 +1272,12 @@ export default function Gullak() {
         col: proofCell.col,
         verified: true,
         paidInCash,
+        cashType: paidInCash ? cashType : 'plain',
+        serialNumber: paidInCash && cashType === 'note' ? normalizedSerial : '',
         actualAmount: Math.round(actualNum),
         proofNote: trimmedNote,
-        proofImage: paidInCash ? '' : proofImageInput,
-        proofHash: paidInCash ? '' : proofHashInput,
+        proofImage: useImage ? proofImageInput : '',
+        proofHash: useImage ? proofHashInput : '',
       });
       if (data?.state) setGullak(data.state);
 
@@ -1631,12 +1725,36 @@ export default function Gullak() {
       : '';
   })();
 
+  const serialNumberError = (() => {
+    if (!proofCell || !paidInCash || cashType !== 'note') return '';
+    const norm = normalizeSerial(serialNumberInput);
+    if (!norm) return '';
+    if (!STRICT_NOTE_SERIAL_REGEX.test(norm)) {
+      return 'Expected format: 9WL163800 (1 digit + 2 letters + 6 digits).';
+    }
+    const cellsList = Array.isArray(gullak?.cells) ? gullak.cells : [];
+    const dup = cellsList.find(
+      (c) =>
+        (c.row !== proofCell.row || c.col !== proofCell.col) &&
+        c.serialNumber &&
+        c.serialNumber.toUpperCase() === norm
+    );
+    return dup
+      ? `This currency note serial number was already used on R${dup.row + 1}:C${dup.col + 1}.`
+      : '';
+  })();
+
   const proofNoteError = (() => {
     const trimmed = proofNoteInput.trim();
     if (paidInCash) {
-      if (!trimmed) return 'Enter a descriptive cash note (at least 5 characters, e.g. "Cash note in box").';
+      if (cashType === 'note') return '';
+      if (!trimmed) {
+        return cashType === 'coin'
+          ? 'Enter a descriptive note (e.g. "Day 1 coin in gullak").'
+          : 'Enter a descriptive cash note (at least 5 characters, e.g. "Cash note in box").';
+      }
       if (!isDescriptiveCashNote(trimmed)) {
-        return 'Cash note must be descriptive (at least 5 characters with letters, e.g. "Cash note in box").';
+        return 'Cash note must be descriptive (at least 5 characters with letters).';
       }
       return '';
     }
@@ -1647,11 +1765,16 @@ export default function Gullak() {
     !ocrScanning &&
     !duplicateNoteError &&
     !proofNoteError &&
+    !serialNumberError &&
     actualAmountInput !== '' &&
     Number.isFinite(Number(actualAmountInput)) &&
     Number(actualAmountInput) >= 0 &&
     (paidInCash
-      ? isDescriptiveCashNote(proofNoteInput.trim())
+      ? cashType === 'note'
+        ? Boolean(proofImageInput) && STRICT_NOTE_SERIAL_REGEX.test(normalizeSerial(serialNumberInput))
+        : cashType === 'coin'
+        ? Boolean(proofImageInput) && isDescriptiveCashNote(proofNoteInput.trim())
+        : isDescriptiveCashNote(proofNoteInput.trim())
       : Boolean(proofImageInput) && ocrValid && STRICT_UTR_REGEX.test(proofNoteInput.trim()));
 
   const proofDiff =
@@ -2834,16 +2957,82 @@ export default function Gullak() {
                 checked={paidInCash}
                 onChange={(e) => {
                   const checked = e.target.checked;
+                  scanIdRef.current += 1;
+                  setOcrScanning(false);
                   setPaidInCash(checked);
                   setProofNoteInput('');
-                  if (checked) {
-                    setProofImageError('');
-                  }
+                  setProofImageInput('');
+                  setProofHashInput('');
+                  setProofImageError('');
+                  setOcrExtractedText('');
+                  setNoteDenomHint('');
+                  setSerialNumberInput('');
+                  setOcrValid(true);
                 }}
                 className="h-3.5 w-3.5 accent-white"
               />
               <span>Paid in Cash (No UPI Receipt)</span>
             </label>
+
+            {paidInCash && (
+              <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-line bg-canvas p-1">
+                {[
+                  { id: 'note', label: 'Note (Serial OCR)' },
+                  { id: 'coin', label: 'Coin (Photo)' },
+                  { id: 'plain', label: 'Note Only' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      scanIdRef.current += 1;
+                      setOcrScanning(false);
+                      setCashType(opt.id);
+                      setProofImageInput('');
+                      setProofHashInput('');
+                      setProofImageError('');
+                      setOcrExtractedText('');
+                      setNoteDenomHint('');
+                      setSerialNumberInput('');
+                      setOcrValid(true);
+                    }}
+                    className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                      cashType === opt.id
+                        ? 'bg-accent text-canvas'
+                        : 'text-ink-muted hover:bg-elevated hover:text-ink'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {paidInCash && cashType === 'note' && (
+              <div>
+                <label
+                  htmlFor="gullak-note-serial"
+                  className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+                >
+                  Note Serial Number *
+                </label>
+                <input
+                  id="gullak-note-serial"
+                  type="text"
+                  maxLength={16}
+                  value={serialNumberInput}
+                  onChange={(e) => setSerialNumberInput(e.target.value.toUpperCase())}
+                  placeholder="Upload note photo or enter e.g. 9WL163800"
+                  className="field-input tabular-nums-mono text-sm uppercase"
+                />
+                {serialNumberError && (
+                  <p className="mt-1 text-xs text-danger-light">{serialNumberError}</p>
+                )}
+                {!serialNumberError && noteDenomHint && (
+                  <p className="mt-1 text-[11px] text-ink-muted">{noteDenomHint}</p>
+                )}
+              </div>
+            )}
 
             {paidInCash ? (
               <div>
@@ -2851,7 +3040,7 @@ export default function Gullak() {
                   htmlFor="gullak-proof-note"
                   className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
                 >
-                  Cash Note *
+                  {cashType === 'note' ? 'Remark (Optional)' : 'Cash Note *'}
                 </label>
                 <input
                   id="gullak-proof-note"
@@ -2859,14 +3048,17 @@ export default function Gullak() {
                   maxLength={500}
                   value={proofNoteInput}
                   onChange={(e) => setProofNoteInput(e.target.value)}
-                  placeholder="e.g. Cash note in box"
+                  placeholder={
+                    cashType === 'coin'
+                      ? 'e.g. Day 1 coin in gullak'
+                      : cashType === 'note'
+                      ? 'Optional remark'
+                      : 'e.g. Cash note in box'
+                  }
                   className="field-input text-sm"
                 />
                 {proofNoteError && (
                   <p className="mt-1 text-xs text-danger-light">{proofNoteError}</p>
-                )}
-                {!proofNoteError && duplicateNoteError && (
-                  <p className="mt-1 text-xs text-danger-light">{duplicateNoteError}</p>
                 )}
               </div>
             ) : (
@@ -2892,19 +3084,27 @@ export default function Gullak() {
               </div>
             )}
 
-            {!paidInCash && (
+            {(!paidInCash || cashType === 'note' || cashType === 'coin') && (
               <div>
                 <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                  Payment Screenshot * (OCR Verified)
+                  {paidInCash
+                    ? cashType === 'note'
+                      ? 'Currency Note Photo * (Serial OCR)'
+                      : 'Coin Photo *'
+                    : 'Payment Screenshot * (OCR Verified)'}
                 </span>
               <div className="flex flex-wrap items-center gap-2">
                 <label className="btn-secondary cursor-pointer px-3 py-2 text-xs">
                   <ImagePlus size={14} />
                   <span>
                     {ocrScanning
-                      ? 'Scanning proof…'
+                      ? 'Scanning photo…'
                       : proofImageInput
                       ? 'Replace Image'
+                      : paidInCash
+                      ? cashType === 'note'
+                        ? 'Upload Note Photo'
+                        : 'Upload Coin Photo'
                       : 'Upload Screenshot'}
                   </span>
                   <input
@@ -2919,10 +3119,12 @@ export default function Gullak() {
                   <button
                     type="button"
                     onClick={() => {
+                      scanIdRef.current += 1;
                       setProofImageInput('');
                       setProofHashInput('');
                       setProofImageError('');
                       setOcrExtractedText('');
+                      setNoteDenomHint('');
                       setOcrValid(true);
                     }}
                     className="btn-danger px-2.5 py-2 text-xs"
@@ -2933,7 +3135,9 @@ export default function Gullak() {
               </div>
               {ocrScanning && (
                 <p className="mt-1.5 text-xs text-ink-muted">
-                  Scanning proof… verifying payment keywords &amp; ₹{proofCell.amount}
+                  {paidInCash && cashType === 'note'
+                    ? 'Scanning note serial number…'
+                    : `Scanning proof… verifying payment keywords & ₹${proofCell.amount}`}
                 </p>
               )}
               {proofImageError && (
@@ -2953,7 +3157,7 @@ export default function Gullak() {
               )}
               {proofImageInput && !ocrScanning && ocrValid && !proofImageError && (
                 <p className="mt-1.5 text-xs text-success-light">
-                  Screenshot verified ✓
+                  {paidInCash ? 'Photo ready ✓' : 'Screenshot verified ✓'}
                 </p>
               )}
               {proofImageInput && (
@@ -2979,7 +3183,11 @@ export default function Gullak() {
               ) : (
                 <span className="text-[11px] text-ink-muted">
                   {paidInCash
-                    ? 'Descriptive cash note required'
+                    ? cashType === 'note'
+                      ? 'Note photo + valid serial required'
+                      : cashType === 'coin'
+                      ? 'Coin photo + descriptive note required'
+                      : 'Descriptive cash note required'
                     : 'OCR-verified screenshot required'}
                 </span>
               )}
@@ -3074,10 +3282,19 @@ export default function Gullak() {
                         </span>
                       </div>
 
-                      {log.proofNote && (
-                        <p className="text-[11px] text-ink-muted">
-                          Proof: <span className="text-ink">{log.proofNote}</span>
-                        </p>
+                      {(log.proofNote || log.serialNumber) && (
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                          {log.serialNumber && (
+                            <span className="tabular-nums-mono rounded border border-line bg-surface px-1.5 py-0.5 font-semibold text-ink">
+                              Serial: {log.serialNumber}
+                            </span>
+                          )}
+                          {log.proofNote && (
+                            <span>
+                              Proof: <span className="text-ink">{log.proofNote}</span>
+                            </span>
+                          )}
+                        </div>
                       )}
 
                       {(() => {
