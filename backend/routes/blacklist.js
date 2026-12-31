@@ -58,7 +58,7 @@ async function findMatchingEntry({ name, phone }) {
   const trimmedName = String(name || '').trim();
   if (trimmedName) {
     const byName = await BlacklistEntry.findOne({
-      name: new RegExp(`^${escapeRegex(trimmedName)}$`, 'i'),
+      name: new RegExp(`^\\s*${escapeRegex(trimmedName)}\\s*$`, 'i'),
     });
     if (byName) return byName;
   }
@@ -115,7 +115,7 @@ router.post('/', async (req, res, next) => {
       parsedItems.push(parsed.data);
     }
 
-    const savedEntries = [];
+    const savedById = new Map();
     let anyMerged = false;
     for (const item of parsedItems) {
       const existing = await findMatchingEntry(item);
@@ -147,14 +147,17 @@ router.post('/', async (req, res, next) => {
         }
 
         await existing.save();
-        savedEntries.push(existing.toObject());
+        const obj = existing.toObject();
+        savedById.set(String(obj._id), obj);
         anyMerged = true;
         continue;
       }
 
       const created = await BlacklistEntry.create(item);
-      savedEntries.push(created.toObject());
+      const obj = created.toObject();
+      savedById.set(String(obj._id), obj);
     }
+    const savedEntries = Array.from(savedById.values());
 
     const count = await BlacklistEntry.countDocuments();
     return res.status(anyMerged ? 200 : 201).json({

@@ -200,9 +200,11 @@ async function fetchEntriesAndTotals() {
 
 async function saveParsedEntry({ name, type, expression, total }) {
   const now = new Date();
+  const normalizedName = String(name || '').trim();
+  const typeQuery = type === 'lena' ? { $ne: 'dena' } : 'dena';
   const existing = await Udhaar.findOne({
-    name: new RegExp(`^${escapeRegex(name)}$`, 'i'),
-    type,
+    name: new RegExp(`^\\s*${escapeRegex(normalizedName)}\\s*$`, 'i'),
+    type: typeQuery,
   }).lean();
 
   if (existing) {
@@ -230,6 +232,8 @@ async function saveParsedEntry({ name, type, expression, total }) {
       { _id: existing._id, expression: existing.expression },
       {
         $set: {
+          name: normalizedName,
+          type,
           expression: parsedCombined.expression,
           total: parsedCombined.total,
           updatedAt: now,
@@ -248,7 +252,7 @@ async function saveParsedEntry({ name, type, expression, total }) {
   }
 
   const created = await Udhaar.create({
-    name,
+    name: normalizedName,
     type,
     expression,
     total,
@@ -322,13 +326,16 @@ router.post('/', async (req, res, next) => {
       });
     }
 
-    const savedEntries = [];
+    const savedById = new Map();
     let anyMerged = false;
     for (const item of itemsToSave) {
       const result = await saveParsedEntry(item);
-      savedEntries.push(result.entry);
+      const idKey = String(result.entry._id);
+      if (savedById.has(idKey)) anyMerged = true;
+      savedById.set(idKey, result.entry);
       if (result.merged) anyMerged = true;
     }
+    const savedEntries = Array.from(savedById.values());
 
     const { totalLena, totalDena, netBalance, count } = await fetchEntriesAndTotals();
     return res.status(anyMerged ? 200 : 201).json({
