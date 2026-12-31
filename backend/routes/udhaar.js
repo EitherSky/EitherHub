@@ -198,15 +198,53 @@ async function fetchEntriesAndTotals() {
   };
 }
 
-async function saveParsedEntry({ name, type, expression, total }, upsert) {
+async function saveParsedEntry({ name, type, expression, total }) {
   const now = new Date();
-  if (upsert) {
-    const existing = await Udhaar.findOneAndUpdate(
-      { name: new RegExp(`^${escapeRegex(name)}$`, 'i'), type },
-      { $set: { name, type, expression, total, updatedAt: now } },
+  const existing = await Udhaar.findOne({
+    name: new RegExp(`^${escapeRegex(name)}$`, 'i'),
+    type,
+  }).lean();
+
+  if (existing) {
+    const existingExpr = String(existing.expression || '').trim();
+    const incomingExpr = String(expression || '').trim();
+    let combinedExpr = existingExpr;
+    if (incomingExpr) {
+      if (!existingExpr) {
+        combinedExpr = incomingExpr;
+      } else if (incomingExpr.startsWith('+') || incomingExpr.startsWith('-')) {
+        combinedExpr = `${existingExpr}${incomingExpr}`;
+      } else {
+        combinedExpr = `${existingExpr}+${incomingExpr}`;
+      }
+    }
+
+    const parsedCombined = parseExpression(combinedExpr);
+    if (!parsedCombined.valid) {
+      const err = new Error(parsedCombined.error);
+      err.status = 400;
+      throw err;
+    }
+
+    const updated = await Udhaar.findOneAndUpdate(
+      { _id: existing._id, expression: existing.expression },
+      {
+        $set: {
+          expression: parsedCombined.expression,
+          total: parsedCombined.total,
+          updatedAt: now,
+        },
+      },
       { new: true, runValidators: true }
     ).lean();
-    if (existing) return serializeEntry(existing);
+
+    if (!updated) {
+      const err = new Error('Entry changed, please retry.');
+      err.status = 409;
+      throw err;
+    }
+
+    return { entry: serializeEntry(updated), merged: true };
   }
 
   const created = await Udhaar.create({
@@ -216,7 +254,7 @@ async function saveParsedEntry({ name, type, expression, total }, upsert) {
     total,
     updatedAt: now,
   });
-  return serializeEntry(created.toObject());
+  return { entry: serializeEntry(created.toObject()), merged: false };
 }
 
 // GET /api/udhaar (admin-only)
@@ -285,15 +323,19 @@ router.post('/', async (req, res, next) => {
     }
 
     const savedEntries = [];
+    let anyMerged = false;
     for (const item of itemsToSave) {
-      const saved = await saveParsedEntry(item, upsert);
-      savedEntries.push(saved);
+      const result = await saveParsedEntry(item);
+      savedEntries.push(result.entry);
+      if (result.merged) anyMerged = true;
     }
 
     const { totalLena, totalDena, netBalance, count } = await fetchEntriesAndTotals();
-    return res.status(201).json({
+    return res.status(anyMerged ? 200 : 201).json({
       entry: savedEntries[0],
       entries: savedEntries,
+      merged: anyMerged,
+      message: anyMerged ? 'Added to existing Udhaar entry.' : undefined,
       totalLena,
       totalDena,
       netBalance,

@@ -575,11 +575,11 @@ export default function Blacklist() {
           const filtered = prev.filter((item) => item._id !== saved._id);
           return [saved, ...filtered];
         });
-        flashNotice(
-          saved.strikes > 1
-            ? `Updated ${saved.name} (${saved.strikes}x strikes).`
-            : `Added ${saved.name} to blacklist.`
-        );
+        if (data?.merged) {
+          flashNotice(`Merged into existing entry for ${saved.name} (${saved.strikes}x strikes).`);
+        } else {
+          flashNotice(`Added ${saved.name} to blacklist.`);
+        }
       }
 
       setQuickPaste('');
@@ -873,6 +873,15 @@ export default function Blacklist() {
                 placeholder="Customer name"
                 className="field-input py-2 text-sm"
               />
+              {name.trim() &&
+                entries.some(
+                  (entry) =>
+                    entry.name?.trim().toLowerCase() === name.trim().toLowerCase()
+                ) && (
+                  <p className="mt-1 text-[11px] text-ink-muted">
+                    Already exists — will add to existing record
+                  </p>
+                )}
             </div>
 
             <div>

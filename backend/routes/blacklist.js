@@ -54,19 +54,28 @@ function parseEntryPayload(rawItem) {
   };
 }
 
-async function findMatchingPhoneEntry(phone) {
-  const trimmed = String(phone || '').trim();
-  if (!trimmed) return null;
-
-  const digits = normalizePhoneDigits(trimmed);
-  if (!digits) {
-    return BlacklistEntry.findOne({ phone: new RegExp(`^${escapeRegex(trimmed)}$`, 'i') });
+async function findMatchingEntry({ name, phone }) {
+  const trimmedName = String(name || '').trim();
+  if (trimmedName) {
+    const byName = await BlacklistEntry.findOne({
+      name: new RegExp(`^${escapeRegex(trimmedName)}$`, 'i'),
+    });
+    if (byName) return byName;
   }
 
-  const tailPattern = digits.split('').join('\\D*');
-  return BlacklistEntry.findOne({
-    phone: { $regex: `${tailPattern}$` },
-  });
+  const trimmedPhone = String(phone || '').trim();
+  if (!trimmedPhone) return null;
+
+  const digits = normalizePhoneDigits(trimmedPhone);
+  // Only match by phone when a full 10+ digit number is supplied
+  if (digits.length >= 10) {
+    const tailPattern = digits.split('').join('\\D*');
+    return BlacklistEntry.findOne({
+      phone: { $regex: `${tailPattern}$` },
+    });
+  }
+
+  return null;
 }
 
 // GET /api/blacklist (admin-only)
@@ -107,22 +116,40 @@ router.post('/', async (req, res, next) => {
     }
 
     const savedEntries = [];
+    let anyMerged = false;
     for (const item of parsedItems) {
-      if (incrementOnMatch && item.phone) {
-        const existing = await findMatchingPhoneEntry(item.phone);
-        if (existing) {
-          existing.strikes = (Number(existing.strikes) || 1) + item.strikes;
-          if (item.area && !existing.area) existing.area = item.area;
-          if (item.reason) existing.reason = item.reason;
-          if (item.note) {
-            existing.note = existing.note
-              ? `${existing.note} | ${item.note}`.slice(0, 1000)
-              : item.note;
-          }
-          await existing.save();
-          savedEntries.push(existing.toObject());
-          continue;
+      const existing = await findMatchingEntry(item);
+      if (existing) {
+        existing.strikes = (Number(existing.strikes) || 1) + item.strikes;
+        if (item.phone && !existing.phone) existing.phone = item.phone;
+        if (item.area && !existing.area) existing.area = item.area;
+
+        const existingReason = String(existing.reason || '').trim();
+        const incomingReason = String(item.reason || '').trim();
+        const noteParts = [];
+        if (existing.note) noteParts.push(existing.note);
+        if (
+          incomingReason &&
+          existingReason &&
+          incomingReason.toLowerCase() !== existingReason.toLowerCase() &&
+          !existing.note.toLowerCase().includes(incomingReason.toLowerCase())
+        ) {
+          noteParts.push(incomingReason);
         }
+        if (
+          item.note &&
+          !noteParts.some((p) => p.toLowerCase().includes(item.note.toLowerCase()))
+        ) {
+          noteParts.push(item.note);
+        }
+        if (noteParts.length > 0) {
+          existing.note = noteParts.join(' | ').slice(0, 1000);
+        }
+
+        await existing.save();
+        savedEntries.push(existing.toObject());
+        anyMerged = true;
+        continue;
       }
 
       const created = await BlacklistEntry.create(item);
@@ -130,9 +157,11 @@ router.post('/', async (req, res, next) => {
     }
 
     const count = await BlacklistEntry.countDocuments();
-    return res.status(201).json({
+    return res.status(anyMerged ? 200 : 201).json({
       entry: savedEntries[0],
       entries: savedEntries,
+      merged: anyMerged,
+      message: anyMerged ? 'Updated existing Blacklist entry.' : undefined,
       count,
     });
   } catch (err) {

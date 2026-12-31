@@ -348,14 +348,28 @@ export default function Udhaar() {
         : data?.entry
         ? [data.entry]
         : [];
-      setEntries((prev) => [...[...savedList].reverse(), ...prev]);
+      const savedIds = new Set(savedList.map((item) => item._id));
+      setEntries((prev) => {
+        const remaining = prev.filter((item) => !savedIds.has(item._id));
+        return [...[...savedList].reverse(), ...remaining].sort(
+          (a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)
+        );
+      });
       applyTotals(data);
       setPasteInput('');
-      flashNotice(
-        savedList.length === 1
-          ? `Saved ${savedList[0].name} → ${formatInr(savedList[0].total)} [${typeLabel(savedList[0].type)}].`
-          : `Saved ${savedList.length} ${typeLabel(pasteType)} entries.`
-      );
+      if (data?.merged) {
+        flashNotice(
+          savedList.length === 1
+            ? `Merged into existing entry for ${savedList[0].name} → ${formatInr(savedList[0].total)}.`
+            : `Merged into existing entries (${savedList.length} updated).`
+        );
+      } else {
+        flashNotice(
+          savedList.length === 1
+            ? `Saved ${savedList[0].name} → ${formatInr(savedList[0].total)} [${typeLabel(savedList[0].type)}].`
+            : `Saved ${savedList.length} ${typeLabel(pasteType)} entries.`
+        );
+      }
     } catch (err) {
       if (!handleUnauthorized(err)) setError(err.message);
     } finally {
@@ -626,6 +640,15 @@ export default function Udhaar() {
                         >
                           {typeLabel(pasteType)}
                         </span>
+                        {entries.some(
+                          (e) =>
+                            e.type === pasteType &&
+                            e.name?.trim().toLowerCase() === item.name?.trim().toLowerCase()
+                        ) && (
+                          <span className="rounded border border-line bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
+                            Already exists — will add to existing record
+                          </span>
+                        )}
                       </div>
                       <span className="tabular-nums-mono truncate text-[11px] text-ink-muted">
                         {item.expression.replace(/\s+/g, '')}
