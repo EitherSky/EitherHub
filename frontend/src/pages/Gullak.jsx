@@ -143,8 +143,15 @@ async function computeFileSha256(file) {
     .join('');
 }
 
-const UTR_EXTRACT_REGEX = /(?:utr|txn\s*id|ref(?:erence)?(?:\s*no\.?)?)[:\s-]*(\d{12})/i;
-const STRICT_UTR_REGEX = /\b\d{12}\b/;
+const UTR_EXTRACT_REGEX =
+  /(?:upi\s*txn\s*id|txn\s*id|transaction\s*id|upi\s*ref(?:\s*no\.?)?|ref(?:erence)?(?:\s*no\.?)?|utr|rrn)\s*[:\-]?\s*(\d{12})\b/i;
+const STRICT_UTR_REGEX = /^\d{12}$/;
+const STANDALONE_12_DIGIT_REGEX = /\b(\d{12})\b/g;
+const ACCOUNT_CONTEXT_REGEX = /(?:a\/c|acct|account(?:\s*no\.?)?|acc\s*no\.?|card|ifsc|micr|bank\s*a\/c)[\s:.\-#x*]*$/i;
+const STRONG_UPI_ID_REGEX =
+  /(?:upi\s*txn\s*id|txn\s*id|transaction\s*id|upi\s*ref|ref\s*no|utr|rrn)/i;
+const STRONG_UPI_CONTEXT_REGEX =
+  /(?:paid\s*via|transfer\s*successful|payment\s*successful|paid\s*to|money\s*sent|completed|debited\s*from|sent\s*to)/i;
 const NOTE_SERIAL_EXTRACT_REGEX = /\b([0-9][A-Z]{2}[\s-]?[0-9]{6})\b/i;
 const STRICT_NOTE_SERIAL_REGEX = /^[0-9][A-Z]{2}[0-9]{6}$/;
 
@@ -164,6 +171,45 @@ function isValidUtrDigits(utr) {
   if (/^(\d)\1{11}$/.test(utr)) return false;
   if ('01234567890123456789'.includes(utr) || '98765432109876543210'.includes(utr)) return false;
   return true;
+}
+
+function looksLikeTimestamp12(digits) {
+  // Exclude YYYYMMDDHHMM (e.g. 202701011230)
+  const yyyymmdd = /^(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])([01]\d|2[0-3])([0-5]\d)$/;
+  if (yyyymmdd.test(digits)) return true;
+  // Exclude DDMMYYYYHHMM (e.g. 010120271230)
+  const ddmmyyyy = /^(0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])(20\d{2})([01]\d|2[0-3])([0-5]\d)$/;
+  return ddmmyyyy.test(digits);
+}
+
+function extractUtrFromText(text) {
+  const source = String(text || '');
+  const labeledMatch = UTR_EXTRACT_REGEX.exec(source);
+  if (labeledMatch && isValidUtrDigits(labeledMatch[1])) {
+    return labeledMatch[1];
+  }
+
+  // Fallback: standalone 12-digit number excluding timestamps and account-number contexts
+  STANDALONE_12_DIGIT_REGEX.lastIndex = 0;
+  let match;
+  while ((match = STANDALONE_12_DIGIT_REGEX.exec(source)) !== null) {
+    const candidate = match[1];
+    if (!isValidUtrDigits(candidate)) continue;
+    if (looksLikeTimestamp12(candidate)) continue;
+    const prefix = source.slice(Math.max(0, match.index - 24), match.index);
+    if (ACCOUNT_CONTEXT_REGEX.test(prefix)) continue;
+    return candidate;
+  }
+  return '';
+}
+
+function stripToUtrDigits(raw) {
+  const source = String(raw || '').trim();
+  const extracted = extractUtrFromText(source);
+  if (extracted) return extracted;
+  return source
+    .replace(/^(?:upi\s*txn\s*id|txn\s*id|transaction\s*id|upi\s*ref(?:\s*no\.?)?|ref(?:\s*no\.?)?|utr|rrn)\s*[:#\-]?\s*/i, '')
+    .replace(/\D+/g, '');
 }
 
 function preprocessImageForOcr(file) {
@@ -232,7 +278,32 @@ function preprocessImageForOcr(file) {
         midCtx.putImageData(midData, 0, 0);
         const middleBandDataUrl = midCanvas.toDataURL('image/png');
 
-        resolve({ fullDataUrl, middleBandDataUrl });
+        // Pass 3: Cropped upper header band (5%–45% height, trimmed 5% left/right) for bold ₹1 headers next to checkmarks
+        const topX = Math.round(width * 0.05);
+        const topY = Math.round(height * 0.05);
+        const topW = Math.max(1, Math.round(width * 0.9));
+        const topH = Math.max(1, Math.round(height * 0.4));
+
+        const topCanvas = document.createElement('canvas');
+        topCanvas.width = topW;
+        topCanvas.height = topH;
+        const topCtx = topCanvas.getContext('2d');
+        topCtx.drawImage(img, topX, topY, topW, topH, 0, 0, topW, topH);
+
+        const topData = topCtx.getImageData(0, 0, topW, topH);
+        const tPixels = topData.data;
+        const contrast3 = 1.8;
+        for (let i = 0; i < tPixels.length; i += 4) {
+          const gray = 0.299 * tPixels[i] + 0.587 * tPixels[i + 1] + 0.114 * tPixels[i + 2];
+          const boosted = Math.max(0, Math.min(255, (gray - 128) * contrast3 + 128));
+          tPixels[i] = boosted;
+          tPixels[i + 1] = boosted;
+          tPixels[i + 2] = boosted;
+        }
+        topCtx.putImageData(topData, 0, 0);
+        const topBandDataUrl = topCanvas.toDataURL('image/png');
+
+        resolve({ fullDataUrl, middleBandDataUrl, topBandDataUrl });
       } finally {
         URL.revokeObjectURL(objectUrl);
       }
@@ -289,52 +360,52 @@ function textContainsAmount(text, amount) {
 }
 
 async function validateProofImageOcr(file, expectedAmount, actualAmount) {
-  const { fullDataUrl, middleBandDataUrl } = await preprocessImageForOcr(file);
+  const { fullDataUrl, middleBandDataUrl, topBandDataUrl } = await preprocessImageForOcr(file);
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('eng');
   try {
     const pass1 = await worker.recognize(fullDataUrl);
     const pass1Text = String(pass1?.data?.text || '').trim();
 
-    const hasAmountPass1 =
-      textContainsAmount(pass1Text, expectedAmount) ||
+    const matchesTargetAmount = (txt) =>
+      textContainsAmount(txt, expectedAmount) ||
       (Number.isFinite(Number(actualAmount)) &&
         Number(actualAmount) !== expectedAmount &&
-        textContainsAmount(pass1Text, actualAmount));
+        textContainsAmount(txt, actualAmount));
 
     let combinedText = pass1Text;
 
     // Second fallback pass on cropped middle band if amount wasn't found in Pass 1
-    if (!hasAmountPass1) {
+    if (!matchesTargetAmount(combinedText)) {
       await worker.setParameters({ tessedit_pageseg_mode: '11' }); // PSM.SPARSE_TEXT
       const pass2Sparse = await worker.recognize(middleBandDataUrl);
       const pass2Text = String(pass2Sparse?.data?.text || '').trim();
       combinedText = [pass1Text, pass2Text].filter(Boolean).join('\n---\n');
 
-      const hasAmountPass2 =
-        textContainsAmount(combinedText, expectedAmount) ||
-        (Number.isFinite(Number(actualAmount)) &&
-          Number(actualAmount) !== expectedAmount &&
-          textContainsAmount(combinedText, actualAmount));
-
-      if (!hasAmountPass2) {
+      if (!matchesTargetAmount(combinedText)) {
         await worker.setParameters({ tessedit_pageseg_mode: '6' }); // PSM.SINGLE_BLOCK
         const pass2Block = await worker.recognize(middleBandDataUrl);
         const pass2BlockText = String(pass2Block?.data?.text || '').trim();
         combinedText = [pass1Text, pass2Text, pass2BlockText].filter(Boolean).join('\n---\n');
       }
+
+      // Third fallback pass on upper header band (for bold ₹1 next to green checkmarks)
+      if (!matchesTargetAmount(combinedText)) {
+        await worker.setParameters({ tessedit_pageseg_mode: '11' }); // PSM.SPARSE_TEXT
+        const pass3Top = await worker.recognize(topBandDataUrl);
+        const pass3Text = String(pass3Top?.data?.text || '').trim();
+        combinedText = [combinedText, pass3Text].filter(Boolean).join('\n---\n');
+      }
     }
 
     const normalized = combinedText.toLowerCase();
-    const utrMatch =
-      UTR_EXTRACT_REGEX.exec(combinedText) || /\b(\d{12})\b/.exec(combinedText);
-    const candidateUtr = utrMatch ? utrMatch[1] : '';
-    const extractedUtr = isValidUtrDigits(candidateUtr) ? candidateUtr : '';
+    const extractedUtr = extractUtrFromText(combinedText);
 
     const hasKeyword = PAYMENT_KEYWORDS.some((kw) => normalized.includes(kw));
     if (!hasKeyword) {
       return {
         valid: false,
+        needsManualAmountConfirm: false,
         extractedText: combinedText,
         extractedUtr,
         error: `Random/unrelated image — Screenshot does not look like a valid payment proof for ₹${expectedAmount}.`,
@@ -348,8 +419,20 @@ async function validateProofImageOcr(file, expectedAmount, actualAmount) {
       textContainsAmount(combinedText, actualAmount);
 
     if (!hasExpected && !hasActual) {
+      const hasStrongUpiId = STRONG_UPI_ID_REGEX.test(combinedText);
+      const hasStrongContext = STRONG_UPI_CONTEXT_REGEX.test(combinedText);
+      if (extractedUtr && hasStrongUpiId && hasStrongContext) {
+        return {
+          valid: false,
+          needsManualAmountConfirm: true,
+          extractedText: combinedText,
+          extractedUtr,
+          error: `Amount ₹${expectedAmount} was not clearly read next to the icon, but a valid UPI receipt (${extractedUtr}) was detected. Confirm the amount below to continue.`,
+        };
+      }
       return {
         valid: false,
+        needsManualAmountConfirm: false,
         extractedText: combinedText,
         extractedUtr,
         error: `Amount ₹${expectedAmount} not found in screenshot — Screenshot does not look like a valid payment proof for ₹${expectedAmount}.`,
@@ -359,13 +442,20 @@ async function validateProofImageOcr(file, expectedAmount, actualAmount) {
     if (!extractedUtr) {
       return {
         valid: false,
+        needsManualAmountConfirm: false,
         extractedText: combinedText,
         extractedUtr: '',
         error: 'Could not detect a 12-digit UTR in screenshot — upload a clearer UPI receipt',
       };
     }
 
-    return { valid: true, extractedText: combinedText, extractedUtr, error: '' };
+    return {
+      valid: true,
+      needsManualAmountConfirm: false,
+      extractedText: combinedText,
+      extractedUtr,
+      error: '',
+    };
   } finally {
     await worker.terminate();
   }
@@ -694,6 +784,8 @@ export default function Gullak() {
   const [ocrScanning, setOcrScanning] = useState(false);
   const [ocrValid, setOcrValid] = useState(true);
   const [ocrExtractedText, setOcrExtractedText] = useState('');
+  const [needsAmountConfirm, setNeedsAmountConfirm] = useState(false);
+  const [amountConfirmed, setAmountConfirmed] = useState(false);
   const [paidInCash, setPaidInCash] = useState(false);
   const [cashType, setCashType] = useState('note'); // 'note' | 'coin' | 'plain'
   const [serialNumberInput, setSerialNumberInput] = useState('');
@@ -1152,7 +1244,9 @@ export default function Gullak() {
           ? String(cell.actualAmount)
           : String(cell.amount ?? 0)
       );
-      setProofNoteInput(cell.proofNote || '');
+      const isCashCell = Boolean(cell.cashType && cell.cashType !== 'plain');
+      const existingUtr = !isCashCell ? stripToUtrDigits(cell.utr || cell.proofNote || '') : '';
+      setProofNoteInput(isCashCell ? cell.proofNote || '' : existingUtr || cell.proofNote || '');
       const displayKey = getCellDisplayKey(cell, gullak?.mode);
       const cacheKey = cell.proofId || (cell.hasProofImage ? displayKey : '');
       const initialImg = cell.proofImage || (cacheKey ? proofCache[cacheKey] || '' : '');
@@ -1162,6 +1256,8 @@ export default function Gullak() {
       setOcrScanning(false);
       setOcrValid(true);
       setOcrExtractedText('');
+      setNeedsAmountConfirm(false);
+      setAmountConfirmed(false);
       setPaidInCash(false);
       setCashType(cell.cashType && cell.cashType !== 'plain' ? cell.cashType : 'note');
       setSerialNumberInput(cell.serialNumber || '');
@@ -1184,6 +1280,8 @@ export default function Gullak() {
     const scanId = ++scanIdRef.current;
     setProofImageError('');
     setOcrExtractedText('');
+    setNeedsAmountConfirm(false);
+    setAmountConfirmed(false);
     setNoteDenomHint('');
     setOcrScanning(true);
     setOcrValid(false);
@@ -1249,8 +1347,11 @@ export default function Gullak() {
       setProofImageInput(compressedDataUrl);
       setProofHashInput(hash);
       setOcrExtractedText(ocrResult.extractedText || '');
-      setProofNoteInput(ocrResult.extractedUtr ? `UTR ${ocrResult.extractedUtr}` : '');
+      // Store only the raw 12-digit UTR (no "UTR " prefix)
+      setProofNoteInput(ocrResult.extractedUtr || '');
       setOcrValid(ocrResult.valid);
+      setNeedsAmountConfirm(Boolean(ocrResult.needsManualAmountConfirm));
+      setAmountConfirmed(false);
       if (!ocrResult.valid) {
         setProofImageError(ocrResult.error);
       }
@@ -1259,6 +1360,8 @@ export default function Gullak() {
       setProofImageInput('');
       setProofHashInput('');
       setOcrValid(false);
+      setNeedsAmountConfirm(false);
+      setAmountConfirmed(false);
       setProofImageError(err.message || 'Failed to scan image.');
     } finally {
       if (scanId === scanIdRef.current) {
@@ -1275,6 +1378,7 @@ export default function Gullak() {
     if (actualAmountInput === '' || !Number.isFinite(actualNum) || actualNum < 0) return;
 
     const trimmedNote = proofNoteInput.trim();
+    const cleanUtr = paidInCash ? '' : stripToUtrDigits(trimmedNote);
     const normalizedSerial = normalizeSerial(serialNumberInput);
 
     if (paidInCash) {
@@ -1285,7 +1389,11 @@ export default function Gullak() {
       } else if (!isDescriptiveCashNote(trimmedNote)) {
         return;
       }
-    } else if (!proofImageInput || !ocrValid || !STRICT_UTR_REGEX.test(trimmedNote)) {
+    } else if (
+      !proofImageInput ||
+      !isValidUtrDigits(cleanUtr) ||
+      !(ocrValid || (needsAmountConfirm && amountConfirmed))
+    ) {
       return;
     }
 
@@ -1303,7 +1411,7 @@ export default function Gullak() {
         cashType: paidInCash ? cashType : 'plain',
         serialNumber: paidInCash && cashType === 'note' ? normalizedSerial : '',
         actualAmount: Math.round(actualNum),
-        proofNote: trimmedNote,
+        proofNote: paidInCash ? trimmedNote : cleanUtr,
         proofImage: useImage ? proofImageInput : '',
         proofHash: useImage ? proofHashInput : '',
       });
@@ -2959,6 +3067,8 @@ export default function Gullak() {
                     setProofNoteInput('');
                     setProofImageError('');
                     setOcrExtractedText('');
+                    setNeedsAmountConfirm(false);
+                    setAmountConfirmed(false);
                     setOcrValid(true);
                   }
                 }}
@@ -2996,6 +3106,8 @@ export default function Gullak() {
                   setProofHashInput('');
                   setProofImageError('');
                   setOcrExtractedText('');
+                  setNeedsAmountConfirm(false);
+                  setAmountConfirmed(false);
                   setNoteDenomHint('');
                   setSerialNumberInput('');
                   setOcrValid(true);
@@ -3023,6 +3135,8 @@ export default function Gullak() {
                       setProofHashInput('');
                       setProofImageError('');
                       setOcrExtractedText('');
+                      setNeedsAmountConfirm(false);
+                      setAmountConfirmed(false);
                       setNoteDenomHint('');
                       setSerialNumberInput('');
                       setOcrValid(true);
@@ -3155,6 +3269,8 @@ export default function Gullak() {
                       setProofHashInput('');
                       setProofImageError('');
                       setOcrExtractedText('');
+                      setNeedsAmountConfirm(false);
+                      setAmountConfirmed(false);
                       setNoteDenomHint('');
                       setOcrValid(true);
                     }}
@@ -3173,7 +3289,29 @@ export default function Gullak() {
               )}
               {proofImageError && (
                 <div className="mt-1.5 space-y-1.5">
-                  <p className="text-xs text-danger-light">{proofImageError}</p>
+                  <p className={needsAmountConfirm ? 'text-xs text-ink-muted' : 'text-xs text-danger-light'}>
+                    {proofImageError}
+                  </p>
+                  {needsAmountConfirm &&
+                    !paidInCash &&
+                    proofImageInput &&
+                    !ocrScanning &&
+                    isValidUtrDigits(stripToUtrDigits(proofNoteInput.trim())) && (
+                      <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink select-none">
+                        <input
+                          type="checkbox"
+                          checked={amountConfirmed}
+                          onChange={(e) => setAmountConfirmed(e.target.checked)}
+                          className="h-3.5 w-3.5 accent-white"
+                        />
+                        <span>
+                          I confirm this receipt is for{' '}
+                          <strong className="tabular-nums-mono">
+                            {formatInr(actualAmountInput !== '' ? actualAmountInput : proofCell.amount)}
+                          </strong>
+                        </span>
+                      </label>
+                    )}
                   {ocrExtractedText !== '' && (
                     <details className="rounded-lg border border-line bg-canvas px-3 py-2 text-xs">
                       <summary className="cursor-pointer font-medium text-ink-muted hover:text-ink">
