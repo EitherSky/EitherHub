@@ -144,7 +144,7 @@ async function computeFileSha256(file) {
 }
 
 const UTR_EXTRACT_REGEX =
-  /(?:upi\s*txn\s*id|txn\s*id|transaction\s*id|upi\s*ref(?:\s*no\.?)?|ref(?:erence)?(?:\s*no\.?)?|utr|rrn)\s*[:\-]?\s*(\d{12})\b/i;
+  /(?:upi\s*txn\s*id|txn\s*id|transaction\s*id|upi\s*ref(?:\s*no\.?)?|ref(?:erence)?(?:\s*no\.?)?|utr|rrn)\s*[:\-]?\s*([0-9Oo]{12})\b/i;
 const STRICT_UTR_REGEX = /^\d{12}$/;
 const STANDALONE_12_DIGIT_REGEX = /\b(\d{12})\b/g;
 const ACCOUNT_CONTEXT_REGEX = /(?:a\/c|acct|account(?:\s*no\.?)?|acc\s*no\.?|card|ifsc|micr|bank\s*a\/c)[\s:.\-#x*]*$/i;
@@ -184,9 +184,14 @@ function looksLikeTimestamp12(digits) {
 
 function extractUtrFromText(text) {
   const source = String(text || '');
-  const labeledMatch = UTR_EXTRACT_REGEX.exec(source);
-  if (labeledMatch && isValidUtrDigits(labeledMatch[1])) {
-    return labeledMatch[1];
+  // Replace O/o with 0 only inside candidate ID substrings immediately after UPI/UTR labels
+  const labeledRegex = new RegExp(UTR_EXTRACT_REGEX.source, 'gi');
+  let labeledMatch;
+  while ((labeledMatch = labeledRegex.exec(source)) !== null) {
+    const candidate = labeledMatch[1].replace(/[Oo]/g, '0');
+    if (isValidUtrDigits(candidate)) {
+      return candidate;
+    }
   }
 
   // Fallback: standalone 12-digit number excluding timestamps and account-number contexts
