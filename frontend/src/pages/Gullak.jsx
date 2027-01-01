@@ -241,23 +241,51 @@ function preprocessImageForOcr(file) {
   });
 }
 
+function normalizeOcrAmountText(text) {
+  return String(text || '')
+    // Separate common checkmark / circle / bullet icon artifacts adjacent to digits
+    .replace(/[✓✔☑✅®©•●◉○◌◯◎◦·]/g, ' ')
+    // Strip thousands separators between digits (e.g. 1,000 -> 1000)
+    .replace(/(\d),(?=\d)/g, '$1')
+    // Collapse OCR spacing around decimal points (e.g. 1 . 00 -> 1.00)
+    .replace(/(\d)[ \t]*\.[ \t]*(\d)/g, '$1.$2')
+    // Treat trailing circle artifact read as O/o next to an amount as a separator (e.g. ₹1O -> ₹1 )
+    .replace(/(\d)(?:[ \t]*[Oo])(?=\s|$|[^\w])/g, '$1 ')
+    // Strip common inline dates and times (using horizontal whitespace only) so e.g. "1 Jan" or "12:15" don't false-match ₹1
+    .replace(/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g, ' ')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')
+    .replace(/\b\d{1,2}[ \t]+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b/gi, ' ')
+    .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[ \t]+\d{1,2}\b/gi, ' ');
+}
+
 function textContainsAmount(text, amount) {
   const num = Math.round(Number(amount) || 0);
   if (num <= 0) return true;
 
-  const cleaned = String(text || '')
-    .replace(/(\d),(?=\d)/g, '$1')
-    .replace(/(\d)\s*\.\s*(\d)/g, '$1.$2');
-
+  const cleaned = normalizeOcrAmountText(text);
   const escaped = String(num).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const directPattern = new RegExp(`\\b${escaped}(?:\\.00)?\\b`, 'i');
-  if (directPattern.test(cleaned)) return true;
+  const prefixGroup = '(?:₹|rs\\.?|re\\.?|inr|[frt¥€$])';
 
-  const misreadPrefixPattern = new RegExp(
-    `(?:₹|rs\\.?|inr|[ftr¥€$])[\\s.]*${escaped}(?:\\.00)?(?:[^0-9]|$)`,
-    'i'
+  // Standalone amount on its own line (e.g. "₹1", "= ₹1", "1.00", "1", "Re 1")
+  const standaloneLinePattern = new RegExp(
+    `^[ \\t]*(?:=[ \\t]*)?${prefixGroup}?[ \\t.]*${escaped}(?:\\.0{1,2})?[ \\t]*$`,
+    'im'
   );
-  return misreadPrefixPattern.test(cleaned);
+  if (standaloneLinePattern.test(cleaned)) return true;
+
+  // Currency prefix (including common Tesseract misreads of ₹) right before amount
+  const misreadPrefixPattern = new RegExp(
+    `(?:^|[^a-z0-9])${prefixGroup}[ \\t.:=]*${escaped}(?:\\.0{1,2})?(?=$|[^\\d.])`,
+    'im'
+  );
+  if (misreadPrefixPattern.test(cleaned)) return true;
+
+  // Direct standalone amount token or "= amount" without matching larger numbers or fractional decimals
+  const directPattern = new RegExp(
+    `(?:^|[^\\d.])(?:=[ \\t]*)?${escaped}(?:\\.0{1,2})?(?=$|[^\\d.])`,
+    'm'
+  );
+  return directPattern.test(cleaned);
 }
 
 async function validateProofImageOcr(file, expectedAmount, actualAmount) {
@@ -1713,12 +1741,15 @@ export default function Gullak() {
     if (!proofCell || paidInCash) return '';
     const trimmed = proofNoteInput.trim().toLowerCase();
     if (!trimmed) return '';
+    const utrMatch = /\b(\d{12})\b/.exec(proofNoteInput);
+    const inputUtr = utrMatch ? utrMatch[1] : '';
     const cellsList = Array.isArray(gullak?.cells) ? gullak.cells : [];
     const dup = cellsList.find(
       (c) =>
         (c.row !== proofCell.row || c.col !== proofCell.col) &&
-        c.proofNote &&
-        c.proofNote.trim().toLowerCase() === trimmed
+        ((inputUtr &&
+          ((c.utr && c.utr === inputUtr) || (c.proofNote && c.proofNote.includes(inputUtr)))) ||
+          (c.proofNote && c.proofNote.trim().toLowerCase() === trimmed))
     );
     return dup
       ? `Duplicate UTR / proof note already used on ${getCellDisplayKey(dup, gullak?.mode)}.`
