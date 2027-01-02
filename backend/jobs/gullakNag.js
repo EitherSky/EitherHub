@@ -263,6 +263,120 @@ async function sendTestGullakReminder(
   await sendDiscordWebhook(webhookUrl, content);
 }
 
+function formatIstTimestamp(date = new Date()) {
+  const formatted = date.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+  return `${formatted} IST`;
+}
+
+async function sendGullakDepositNotification({
+  state = null,
+  webhookUrl = '',
+  cell = {},
+  mode = 'matrix',
+  amount = 0,
+  expectedAmount = null,
+  method = 'UPI',
+  cashType = 'plain',
+  serialNumber = '',
+  ref = '',
+  totals = {},
+  isMismatch = false,
+} = {}) {
+  try {
+    const targetUrl = String(
+      webhookUrl || state?.discordWebhookUrl || process.env.DISCORD_GULLAK_WEBHOOK_URL || ''
+    ).trim();
+    if (!targetUrl) return;
+
+    const resolvedMode = mode === 'challenge365' ? 'challenge365' : 'matrix';
+    const label = formatCellLabel(cell, resolvedMode);
+    const paidNum = Number(amount) || 0;
+    const expectedNum =
+      expectedAmount !== null && expectedAmount !== undefined
+        ? Number(expectedAmount) || 0
+        : Number(cell?.amount) || 0;
+    const diff = paidNum - expectedNum;
+    const diffText =
+      diff < 0
+        ? `Short ₹${Math.abs(diff).toLocaleString('en-IN')}`
+        : `Extra ₹${diff.toLocaleString('en-IN')}`;
+
+    const amountFieldValue = isMismatch
+      ? `₹${paidNum.toLocaleString('en-IN')} (Expected ₹${expectedNum.toLocaleString('en-IN')} · ${diffText})`
+      : `₹${paidNum.toLocaleString('en-IN')}`;
+
+    const isCash = String(method || '').toLowerCase() === 'cash';
+    let methodFieldValue = 'UPI';
+    if (isCash) {
+      if (cashType === 'note') {
+        const serial = String(serialNumber || ref || '').trim();
+        methodFieldValue = serial ? `Cash (Note · \`${serial}\`)` : 'Cash (Note)';
+      } else if (cashType === 'coin') {
+        const note = String(ref || '').trim().slice(0, 120);
+        methodFieldValue = note ? `Cash (Coin · ${note})` : 'Cash (Coin)';
+      } else {
+        const note = String(ref || '').trim().slice(0, 120);
+        methodFieldValue = note ? `Cash (Plain · ${note})` : 'Cash (Plain)';
+      }
+    } else {
+      const utr = String(ref || '').trim();
+      methodFieldValue = utr ? `UPI (UTR: \`${utr}\`)` : 'UPI';
+    }
+
+    const doneCount = Number(totals?.doneCount) || 0;
+    const totalCount = Number(totals?.totalCount) || 0;
+    const verifiedTotal = Number(totals?.verifiedTotal) || 0;
+    const goalTotal = Number(totals?.goalTotal) || 0;
+    const unitLabel = resolvedMode === 'challenge365' ? 'days' : 'cells';
+    const progressValue = `${doneCount} / ${totalCount} ${unitLabel} done · ₹${verifiedTotal.toLocaleString(
+      'en-IN'
+    )} / ₹${goalTotal.toLocaleString('en-IN')}`;
+
+    const now = new Date();
+    const istTimestamp = formatIstTimestamp(now);
+
+    const embed = {
+      title: isMismatch
+        ? `Gullak Deposit Mismatch — ${label}`
+        : `Gullak Deposit Verified — ${label}`,
+      url: GULLAK_URL,
+      color: isMismatch ? 0xef4444 : 0x22c55e,
+      fields: [
+        { name: 'Amount Paid', value: amountFieldValue, inline: true },
+        { name: 'Method', value: methodFieldValue, inline: true },
+        { name: 'Progress', value: progressValue, inline: false },
+        { name: 'Timestamp', value: istTimestamp, inline: true },
+      ],
+      timestamp: now.toISOString(),
+    };
+
+    const res = await fetch(targetUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ embeds: [embed] }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.error(
+        `[Gullak Notify] Discord webhook failed (${res.status})${
+          errText ? `: ${errText.slice(0, 120)}` : ''
+        }`
+      );
+    }
+  } catch (err) {
+    console.error('[Gullak Notify] Failed to send Discord deposit notification:', err.message);
+  }
+}
+
 let nagTask = null;
 
 function startGullakNagJob() {
@@ -289,6 +403,7 @@ module.exports = {
   DEFAULT_NAG_TEMPLATE,
   getIstDateKey,
   runGullakNagCheck,
+  sendGullakDepositNotification,
   sendTestGullakReminder,
   startGullakNagJob,
 };

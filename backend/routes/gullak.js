@@ -7,6 +7,7 @@ const adminAuth = require('../middleware/adminAuth');
 const {
   DEFAULT_NAG_TEMPLATE,
   getIstDateKey,
+  sendGullakDepositNotification,
   sendTestGullakReminder,
 } = require('../jobs/gullakNag');
 
@@ -596,6 +597,7 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
     const cellKey = resolveCellKey(cell);
     const verifyFlag = forceVerify ? body.verified !== false : body.verified;
     let changed = false;
+    let depositNotificationPayload = null;
 
     if (body.amount !== undefined) {
       if (cell.actualAmount !== null && cell.actualAmount !== undefined) {
@@ -852,6 +854,29 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
           proofHash: cell.proofHash,
         });
       }
+      depositNotificationPayload = {
+        cell: {
+          row: cell.row,
+          col: cell.col,
+          cellKey: cell.cellKey,
+          dayNumber: cell.dayNumber,
+          dateStr: cell.dateStr,
+          amount: expectedAmount,
+          actualAmount: roundedActual,
+        },
+        mode: state.mode === 'challenge365' ? 'challenge365' : 'matrix',
+        amount: roundedActual,
+        expectedAmount,
+        method: paidInCash ? 'Cash' : 'UPI',
+        cashType,
+        serialNumber: validatedSerial,
+        ref: paidInCash
+          ? cashType === 'note'
+            ? validatedSerial
+            : effectiveProofNote
+          : validatedUtr,
+        isMismatch: diff !== 0,
+      };
       changed = true;
     } else if (verifyFlag === false) {
       if (cell.proofId) {
@@ -885,6 +910,41 @@ async function handleCellUpdate(req, res, next, forceVerify = false) {
 
     state.updatedAt = new Date();
     await state.save();
+
+    if (depositNotificationPayload) {
+      const cellsList = Array.isArray(state.cells) ? state.cells : [];
+      const isChallengeMode = state.mode === 'challenge365';
+      let doneCount = 0;
+      let totalCount = 0;
+      let verifiedTotal = 0;
+      let goalTotal = 0;
+
+      for (const item of cellsList) {
+        const amt = Number(item.amount) || 0;
+        goalTotal += amt;
+        if (isChallengeMode || amt > 0) {
+          totalCount += 1;
+        }
+        if (item.verified && item.status !== 'mismatch') {
+          doneCount += 1;
+          verifiedTotal += amt;
+        }
+      }
+      if (totalCount === 0) totalCount = cellsList.length;
+      if (goalTotal === 0) goalTotal = Number(state.targetAmount) || 0;
+
+      Promise.resolve()
+        .then(() =>
+          sendGullakDepositNotification({
+            ...depositNotificationPayload,
+            state,
+            totals: { doneCount, totalCount, verifiedTotal, goalTotal },
+          })
+        )
+        .catch((err) => {
+          console.error('[Gullak Notify] Deposit notification error:', err.message);
+        });
+    }
 
     return res.json({ state: serializeState(state), cell });
   } catch (err) {
