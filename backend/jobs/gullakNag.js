@@ -8,6 +8,8 @@ const DEFAULT_END_MIN = 22 * 60 + 30; // 22:30 IST
 const GULLAK_URL = 'https://eitherhub.vercel.app/gullak';
 const DEFAULT_NAG_TEMPLATE =
   "🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **{cell}** (₹{amount})\nVerify now: {url}";
+const DEFAULT_DEPOSIT_TEMPLATE =
+  '✅ **Gullak Deposit Verified — {day}**\nAmount Paid: **{amount}**\nMethod: **{method}** (Ref: `{ref}`)\nProgress: **{done} / {total}** · **{saved} / {goal}**\nTime: {time}';
 
 function getIstParts(date = new Date()) {
   const ist = new Date(date.getTime() + IST_OFFSET_MS);
@@ -276,9 +278,24 @@ function formatIstTimestamp(date = new Date()) {
   return `${formatted} IST`;
 }
 
+function renderDepositTemplate(template, vars) {
+  const raw = String(template || '').trim() || DEFAULT_DEPOSIT_TEMPLATE;
+  return raw
+    .replace(/\{day\}/gi, vars.day)
+    .replace(/\{amount\}/gi, vars.amount)
+    .replace(/\{method\}/gi, vars.method)
+    .replace(/\{ref\}/gi, vars.ref)
+    .replace(/\{done\}/gi, vars.done)
+    .replace(/\{total\}/gi, vars.total)
+    .replace(/\{saved\}/gi, vars.saved)
+    .replace(/\{goal\}/gi, vars.goal)
+    .replace(/\{time\}/gi, vars.time);
+}
+
 async function sendGullakDepositNotification({
   state = null,
   webhookUrl = '',
+  depositMessageTemplate = '',
   cell = {},
   mode = 'matrix',
   amount = 0,
@@ -289,12 +306,21 @@ async function sendGullakDepositNotification({
   ref = '',
   totals = {},
   isMismatch = false,
+  isTest = false,
+  throwOnError = false,
 } = {}) {
   try {
     const targetUrl = String(
       webhookUrl || state?.discordWebhookUrl || process.env.DISCORD_GULLAK_WEBHOOK_URL || ''
     ).trim();
-    if (!targetUrl) return;
+    if (!targetUrl) {
+      if (throwOnError) {
+        const err = new Error('Discord Webhook URL is not configured.');
+        err.status = 400;
+        throw err;
+      }
+      return;
+    }
 
     const resolvedMode = mode === 'challenge365' ? 'challenge365' : 'matrix';
     const label = formatCellLabel(cell, resolvedMode);
@@ -309,52 +335,64 @@ async function sendGullakDepositNotification({
         ? `Short ₹${Math.abs(diff).toLocaleString('en-IN')}`
         : `Extra ₹${diff.toLocaleString('en-IN')}`;
 
-    const amountFieldValue = isMismatch
-      ? `₹${paidNum.toLocaleString('en-IN')} (Expected ₹${expectedNum.toLocaleString('en-IN')} · ${diffText})`
-      : `₹${paidNum.toLocaleString('en-IN')}`;
-
+    const amountStr = `₹${paidNum.toLocaleString('en-IN')}`;
     const isCash = String(method || '').toLowerCase() === 'cash';
-    let methodFieldValue = 'UPI';
+    let methodStr = 'UPI';
+    let refStr = '-';
+
     if (isCash) {
-      if (cashType === 'note') {
-        const serial = String(serialNumber || ref || '').trim();
-        methodFieldValue = serial ? `Cash (Note · \`${serial}\`)` : 'Cash (Note)';
-      } else if (cashType === 'coin') {
-        const note = String(ref || '').trim().slice(0, 120);
-        methodFieldValue = note ? `Cash (Coin · ${note})` : 'Cash (Coin)';
+      const normalizedCashType = ['note', 'coin', 'plain'].includes(cashType)
+        ? cashType
+        : 'plain';
+      methodStr = `Cash (${normalizedCashType})`;
+      if (normalizedCashType === 'note') {
+        refStr = String(serialNumber || ref || '').trim() || '-';
       } else {
-        const note = String(ref || '').trim().slice(0, 120);
-        methodFieldValue = note ? `Cash (Plain · ${note})` : 'Cash (Plain)';
+        refStr = String(ref || '').trim().slice(0, 120) || '-';
       }
     } else {
-      const utr = String(ref || '').trim();
-      methodFieldValue = utr ? `UPI (UTR: \`${utr}\`)` : 'UPI';
+      methodStr = 'UPI';
+      refStr = String(ref || '').trim() || '-';
     }
 
     const doneCount = Number(totals?.doneCount) || 0;
     const totalCount = Number(totals?.totalCount) || 0;
     const verifiedTotal = Number(totals?.verifiedTotal) || 0;
     const goalTotal = Number(totals?.goalTotal) || 0;
-    const unitLabel = resolvedMode === 'challenge365' ? 'days' : 'cells';
-    const progressValue = `${doneCount} / ${totalCount} ${unitLabel} done · ₹${verifiedTotal.toLocaleString(
-      'en-IN'
-    )} / ₹${goalTotal.toLocaleString('en-IN')}`;
+    const savedStr = `₹${verifiedTotal.toLocaleString('en-IN')}`;
+    const goalStr = `₹${goalTotal.toLocaleString('en-IN')}`;
 
     const now = new Date();
     const istTimestamp = formatIstTimestamp(now);
+    const templateToUse =
+      String(depositMessageTemplate || '').trim() ||
+      String(state?.depositMessageTemplate || '').trim() ||
+      DEFAULT_DEPOSIT_TEMPLATE;
 
+    let description = renderDepositTemplate(templateToUse, {
+      day: label,
+      amount: amountStr,
+      method: methodStr,
+      ref: refStr,
+      done: String(doneCount),
+      total: String(totalCount),
+      saved: savedStr,
+      goal: goalStr,
+      time: istTimestamp,
+    });
+
+    if (isMismatch) {
+      description += `\n⚠️ Expected **₹${expectedNum.toLocaleString('en-IN')}** · **${diffText}**`;
+    }
+
+    const testPrefix = isTest ? '[TEST] ' : '';
     const embed = {
       title: isMismatch
-        ? `Gullak Deposit Mismatch — ${label}`
-        : `Gullak Deposit Verified — ${label}`,
+        ? `${testPrefix}Gullak Deposit Mismatch — ${label}`
+        : `${testPrefix}Gullak Deposit Verified — ${label}`,
+      description: description.slice(0, 4096),
       url: GULLAK_URL,
       color: isMismatch ? 0xef4444 : 0x22c55e,
-      fields: [
-        { name: 'Amount Paid', value: amountFieldValue, inline: true },
-        { name: 'Method', value: methodFieldValue, inline: true },
-        { name: 'Progress', value: progressValue, inline: false },
-        { name: 'Timestamp', value: istTimestamp, inline: true },
-      ],
       timestamp: now.toISOString(),
     };
 
@@ -366,15 +404,51 @@ async function sendGullakDepositNotification({
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      console.error(
-        `[Gullak Notify] Discord webhook failed (${res.status})${
-          errText ? `: ${errText.slice(0, 120)}` : ''
-        }`
-      );
+      const msg = `Discord webhook failed (${res.status})${
+        errText ? `: ${errText.slice(0, 120)}` : ''
+      }`;
+      if (throwOnError) {
+        const err = new Error(msg);
+        err.status = 502;
+        throw err;
+      }
+      console.error(`[Gullak Notify] ${msg}`);
     }
   } catch (err) {
+    if (throwOnError) throw err;
     console.error('[Gullak Notify] Failed to send Discord deposit notification:', err.message);
   }
+}
+
+async function sendTestGullakDepositNotification(
+  state,
+  overrideWebhookUrl = '',
+  overrideTemplate = ''
+) {
+  const mode = state?.mode === 'challenge365' ? 'challenge365' : 'matrix';
+  const isChallenge = mode === 'challenge365';
+  const sampleCell = isChallenge
+    ? { row: 1, col: 0, cellKey: 'D002', dayNumber: 2, dateStr: '2027-01-02', amount: 2 }
+    : { row: 0, col: 0, amount: 500 };
+  const sampleTotals = isChallenge
+    ? { doneCount: 2, totalCount: 365, verifiedTotal: 3, goalTotal: 66795 }
+    : { doneCount: 5, totalCount: 70, verifiedTotal: 2500, goalTotal: 20000 };
+
+  await sendGullakDepositNotification({
+    state,
+    webhookUrl: overrideWebhookUrl,
+    depositMessageTemplate: overrideTemplate,
+    cell: sampleCell,
+    mode,
+    amount: sampleCell.amount,
+    expectedAmount: sampleCell.amount,
+    method: 'UPI',
+    ref: '009181742524',
+    totals: sampleTotals,
+    isMismatch: false,
+    isTest: true,
+    throwOnError: true,
+  });
 }
 
 let nagTask = null;
@@ -400,10 +474,13 @@ function startGullakNagJob() {
 }
 
 module.exports = {
+  DEFAULT_DEPOSIT_TEMPLATE,
   DEFAULT_NAG_TEMPLATE,
   getIstDateKey,
+  renderDepositTemplate,
   runGullakNagCheck,
   sendGullakDepositNotification,
+  sendTestGullakDepositNotification,
   sendTestGullakReminder,
   startGullakNagJob,
 };

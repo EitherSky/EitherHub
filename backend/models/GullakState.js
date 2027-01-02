@@ -149,6 +149,13 @@ const gullakStateSchema = new mongoose.Schema(
       trim: true,
       maxlength: 1000,
     },
+    depositMessageTemplate: {
+      type: String,
+      default:
+        '✅ **Gullak Deposit Verified — {day}**\nAmount Paid: **{amount}**\nMethod: **{method}** (Ref: `{ref}`)\nProgress: **{done} / {total}** · **{saved} / {goal}**\nTime: {time}',
+      trim: true,
+      maxlength: 1000,
+    },
     nagPausedDate: {
       type: String,
       default: '',

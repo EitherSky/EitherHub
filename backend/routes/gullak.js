@@ -5,9 +5,11 @@ const GullakState = require('../models/GullakState');
 const GullakProof = require('../models/GullakProof');
 const adminAuth = require('../middleware/adminAuth');
 const {
+  DEFAULT_DEPOSIT_TEMPLATE,
   DEFAULT_NAG_TEMPLATE,
   getIstDateKey,
   sendGullakDepositNotification,
+  sendTestGullakDepositNotification,
   sendTestGullakReminder,
 } = require('../jobs/gullakNag');
 
@@ -1181,6 +1183,7 @@ function extractReminderSettings(state) {
     nagEndTime: state.nagEndTime || '22:30',
     nagIntervalMinutes: Number(state.nagIntervalMinutes) || 5,
     nagMessageTemplate: state.nagMessageTemplate || DEFAULT_NAG_TEMPLATE,
+    depositMessageTemplate: state.depositMessageTemplate || DEFAULT_DEPOSIT_TEMPLATE,
     pausedToday: state.nagPausedDate === todayKey,
     lastNagAt: state.lastNagAt || null,
   };
@@ -1224,8 +1227,8 @@ router.get('/settings', async (req, res, next) => {
   }
 });
 
-// PUT /api/gullak/settings (admin-only)
-router.put('/settings', async (req, res, next) => {
+// Shared handler for PUT and PATCH /api/gullak/settings (admin-only)
+async function handleUpdateSettings(req, res, next) {
   try {
     const body = req.body || {};
     const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -1286,11 +1289,27 @@ router.put('/settings', async (req, res, next) => {
     }
 
     if (body.nagMessageTemplate !== undefined) {
-      const tpl =
-        typeof body.nagMessageTemplate === 'string'
-          ? body.nagMessageTemplate.trim().slice(0, 1000)
-          : '';
+      if (typeof body.nagMessageTemplate !== 'string') {
+        return res.status(400).json({ error: 'nagMessageTemplate must be a string.' });
+      }
+      const tpl = body.nagMessageTemplate.trim();
+      if (tpl.length > 1000) {
+        return res.status(400).json({ error: 'nagMessageTemplate must be at most 1000 characters.' });
+      }
       state.nagMessageTemplate = tpl || DEFAULT_NAG_TEMPLATE;
+    }
+
+    if (body.depositMessageTemplate !== undefined) {
+      if (typeof body.depositMessageTemplate !== 'string') {
+        return res.status(400).json({ error: 'depositMessageTemplate must be a string.' });
+      }
+      const tpl = body.depositMessageTemplate.trim();
+      if (tpl.length > 1000) {
+        return res
+          .status(400)
+          .json({ error: 'depositMessageTemplate must be at most 1000 characters.' });
+      }
+      state.depositMessageTemplate = tpl || DEFAULT_DEPOSIT_TEMPLATE;
     }
 
     appendLog(state, {
@@ -1309,7 +1328,10 @@ router.put('/settings', async (req, res, next) => {
   } catch (err) {
     return next(err);
   }
-});
+}
+
+router.put('/settings', handleUpdateSettings);
+router.patch('/settings', handleUpdateSettings);
 
 // POST /api/gullak/test-reminder (admin-only)
 router.post('/test-reminder', async (req, res, next) => {
@@ -1329,6 +1351,28 @@ router.post('/test-reminder', async (req, res, next) => {
         ? req.body.nagMessageTemplate.trim().slice(0, 1000)
         : '';
     await sendTestGullakReminder(state, overrideUrl, overrideUserId, overrideTemplate);
+    return res.json({ sent: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// POST /api/gullak/test-deposit (admin-only)
+router.post('/test-deposit', async (req, res, next) => {
+  try {
+    const state = await getOrSeedState();
+    const overrideUrl =
+      typeof req.body?.discordWebhookUrl === 'string' ? req.body.discordWebhookUrl.trim() : '';
+    if (overrideUrl && !DISCORD_WEBHOOK_URL_REGEX.test(overrideUrl)) {
+      return res.status(400).json({
+        error: 'discordWebhookUrl must be a valid Discord webhook URL (https://discord.com/api/webhooks/...).',
+      });
+    }
+    const overrideTemplate =
+      typeof req.body?.depositMessageTemplate === 'string'
+        ? req.body.depositMessageTemplate.trim().slice(0, 1000)
+        : '';
+    await sendTestGullakDepositNotification(state, overrideUrl, overrideTemplate);
     return res.json({ sent: true });
   } catch (err) {
     return next(err);

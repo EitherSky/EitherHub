@@ -251,6 +251,13 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  testGullakDeposit: (adminKey, payload = {}) =>
+    request('/api/gullak/test-deposit', {
+      method: 'POST',
+      headers: adminHeaders(adminKey),
+      body: JSON.stringify(payload),
+    }),
+
   getGullakProof: (adminKey, idOrKey) =>
     request(`/api/gullak/proof/${encodeURIComponent(idOrKey)}`, {
       headers: adminHeaders(adminKey),

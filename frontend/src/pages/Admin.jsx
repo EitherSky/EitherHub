@@ -22,6 +22,8 @@ import { useDataCache } from '../context/DataCacheContext.jsx';
 const SESSION_KEY = 'eitherhub_admin_key';
 const DEFAULT_NAG_MESSAGE_TEMPLATE =
   "🔔 **Digital Gullak Reminder** — Today's deposit is still pending!\nNext cell: **{cell}** (₹{amount})\nVerify now: {url}";
+const DEFAULT_DEPOSIT_MESSAGE_TEMPLATE =
+  '✅ **Gullak Deposit Verified — {day}**\nAmount Paid: **{amount}**\nMethod: **{method}** (Ref: `{ref}`)\nProgress: **{done} / {total}** · **{saved} / {goal}**\nTime: {time}';
 
 const DEFAULT_FEATURED_RATES = [
   { key: 'followers', label: 'Instagram Followers', rate: 57 },
@@ -91,10 +93,12 @@ export default function Admin() {
     nagEndTime: '22:30',
     nagIntervalMinutes: '5',
     nagMessageTemplate: DEFAULT_NAG_MESSAGE_TEMPLATE,
+    depositMessageTemplate: DEFAULT_DEPOSIT_MESSAGE_TEMPLATE,
   });
   const [loadingGullakSettings, setLoadingGullakSettings] = useState(false);
   const [savingGullakSettings, setSavingGullakSettings] = useState(false);
   const [testingGullakPing, setTestingGullakPing] = useState(false);
+  const [testingGullakDeposit, setTestingGullakDeposit] = useState(false);
   const [gullakNotice, setGullakNotice] = useState('');
   const [gullakError, setGullakError] = useState('');
 
@@ -191,6 +195,7 @@ export default function Admin() {
             nagEndTime: s.nagEndTime || '22:30',
             nagIntervalMinutes: String(s.nagIntervalMinutes || 5),
             nagMessageTemplate: s.nagMessageTemplate || DEFAULT_NAG_MESSAGE_TEMPLATE,
+            depositMessageTemplate: s.depositMessageTemplate || DEFAULT_DEPOSIT_MESSAGE_TEMPLATE,
           });
         }
       } catch (err) {
@@ -217,6 +222,8 @@ export default function Admin() {
         nagEndTime: gullakForm.nagEndTime,
         nagIntervalMinutes: Number(gullakForm.nagIntervalMinutes) || 5,
         nagMessageTemplate: gullakForm.nagMessageTemplate.trim() || DEFAULT_NAG_MESSAGE_TEMPLATE,
+        depositMessageTemplate:
+          gullakForm.depositMessageTemplate.trim() || DEFAULT_DEPOSIT_MESSAGE_TEMPLATE,
       });
       if (data?.settings) {
         setGullakForm({
@@ -228,6 +235,8 @@ export default function Admin() {
           nagEndTime: data.settings.nagEndTime || '22:30',
           nagIntervalMinutes: String(data.settings.nagIntervalMinutes || 5),
           nagMessageTemplate: data.settings.nagMessageTemplate || DEFAULT_NAG_MESSAGE_TEMPLATE,
+          depositMessageTemplate:
+            data.settings.depositMessageTemplate || DEFAULT_DEPOSIT_MESSAGE_TEMPLATE,
         });
       }
       flashGullakNotice('Gullak reminder settings saved.');
@@ -252,6 +261,23 @@ export default function Admin() {
       if (!handleUnauthorized(err)) setGullakError(err.message);
     } finally {
       setTestingGullakPing(false);
+    }
+  }
+
+  async function handleTestGullakDeposit() {
+    setTestingGullakDeposit(true);
+    setGullakError('');
+    try {
+      await api.testGullakDeposit(adminKeyRef.current, {
+        discordWebhookUrl: gullakForm.discordWebhookUrl.trim(),
+        depositMessageTemplate:
+          gullakForm.depositMessageTemplate.trim() || DEFAULT_DEPOSIT_MESSAGE_TEMPLATE,
+      });
+      flashGullakNotice('Test deposit notification sent to Discord.');
+    } catch (err) {
+      if (!handleUnauthorized(err)) setGullakError(err.message);
+    } finally {
+      setTestingGullakDeposit(false);
     }
   }
 
@@ -901,38 +927,83 @@ export default function Admin() {
             </p>
           </div>
 
-          <div>
-            <label
-              htmlFor="gullak-message-template"
-              className="mb-1.5 block text-xs font-medium text-ink-muted"
-            >
-              Reminder Message Template
-            </label>
-            <textarea
-              id="gullak-message-template"
-              rows={3}
-              maxLength={1000}
-              value={gullakForm.nagMessageTemplate}
-              onChange={(e) =>
-                setGullakForm((p) => ({ ...p, nagMessageTemplate: e.target.value }))
-              }
-              placeholder={DEFAULT_NAG_MESSAGE_TEMPLATE}
-              className="field-input resize-y text-sm"
-            />
-            <p className="mt-1 text-[11px] text-ink-muted">
-              Available placeholders: <code className="text-ink">{'{cell}'}</code>,{' '}
-              <code className="text-ink">{'{amount}'}</code>,{' '}
-              <code className="text-ink">{'{url}'}</code> · <code className="text-ink">@mention</code> is
-              prepended automatically.
-            </p>
-            <pre className="mt-2 whitespace-pre-wrap break-words rounded-lg border border-line bg-canvas px-3 py-2 text-[11px] leading-relaxed text-ink-muted">
-              {`${
-                gullakForm.discordUserId.trim() ? `<@${gullakForm.discordUserId.trim()}> ` : ''
-              }${(gullakForm.nagMessageTemplate.trim() || DEFAULT_NAG_MESSAGE_TEMPLATE)
-                .replace(/\{cell\}/gi, 'R1:C1')
-                .replace(/\{amount\}/gi, '500')
-                .replace(/\{url\}/gi, 'https://eitherhub.vercel.app/gullak')}`}
-            </pre>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div>
+              <label
+                htmlFor="gullak-message-template"
+                className="mb-1.5 block text-xs font-medium text-ink-muted"
+              >
+                Reminder Message Template
+              </label>
+              <textarea
+                id="gullak-message-template"
+                rows={4}
+                maxLength={1000}
+                value={gullakForm.nagMessageTemplate}
+                onChange={(e) =>
+                  setGullakForm((p) => ({ ...p, nagMessageTemplate: e.target.value }))
+                }
+                placeholder={DEFAULT_NAG_MESSAGE_TEMPLATE}
+                className="field-input resize-y text-sm"
+              />
+              <p className="mt-1 text-[11px] text-ink-muted">
+                Placeholders: <code className="text-ink">{'{cell}'}</code>,{' '}
+                <code className="text-ink">{'{amount}'}</code>,{' '}
+                <code className="text-ink">{'{url}'}</code> · <code className="text-ink">@mention</code> is
+                prepended automatically.
+              </p>
+              <pre className="mt-2 whitespace-pre-wrap break-words rounded-lg border border-line bg-canvas px-3 py-2 text-[11px] leading-relaxed text-ink-muted">
+                {`${
+                  gullakForm.discordUserId.trim() ? `<@${gullakForm.discordUserId.trim()}> ` : ''
+                }${(gullakForm.nagMessageTemplate.trim() || DEFAULT_NAG_MESSAGE_TEMPLATE)
+                  .replace(/\{cell\}/gi, 'Day 2 (Jan 2)')
+                  .replace(/\{amount\}/gi, '2')
+                  .replace(/\{url\}/gi, 'https://eitherhub.vercel.app/gullak')}`}
+              </pre>
+            </div>
+
+            <div>
+              <label
+                htmlFor="gullak-deposit-template"
+                className="mb-1.5 block text-xs font-medium text-ink-muted"
+              >
+                Deposit Verified Message
+              </label>
+              <textarea
+                id="gullak-deposit-template"
+                rows={4}
+                maxLength={1000}
+                value={gullakForm.depositMessageTemplate}
+                onChange={(e) =>
+                  setGullakForm((p) => ({ ...p, depositMessageTemplate: e.target.value }))
+                }
+                placeholder={DEFAULT_DEPOSIT_MESSAGE_TEMPLATE}
+                className="field-input resize-y text-sm"
+              />
+              <p className="mt-1 text-[11px] text-ink-muted">
+                Placeholders: <code className="text-ink">{'{day}'}</code>,{' '}
+                <code className="text-ink">{'{amount}'}</code>,{' '}
+                <code className="text-ink">{'{method}'}</code>,{' '}
+                <code className="text-ink">{'{ref}'}</code>,{' '}
+                <code className="text-ink">{'{done}'}</code>,{' '}
+                <code className="text-ink">{'{total}'}</code>,{' '}
+                <code className="text-ink">{'{saved}'}</code>,{' '}
+                <code className="text-ink">{'{goal}'}</code>,{' '}
+                <code className="text-ink">{'{time}'}</code>
+              </p>
+              <pre className="mt-2 whitespace-pre-wrap break-words rounded-lg border border-line bg-canvas px-3 py-2 text-[11px] leading-relaxed text-ink-muted">
+                {(gullakForm.depositMessageTemplate.trim() || DEFAULT_DEPOSIT_MESSAGE_TEMPLATE)
+                  .replace(/\{day\}/gi, 'Day 2 (Jan 2)')
+                  .replace(/\{amount\}/gi, '₹2')
+                  .replace(/\{method\}/gi, 'UPI')
+                  .replace(/\{ref\}/gi, '009181742524')
+                  .replace(/\{done\}/gi, '2')
+                  .replace(/\{total\}/gi, '365')
+                  .replace(/\{saved\}/gi, '₹3')
+                  .replace(/\{goal\}/gi, '₹66,795')
+                  .replace(/\{time\}/gi, '2 Jan 2027, 4:52 PM IST')}
+              </pre>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -955,6 +1026,19 @@ export default function Admin() {
             >
               <Send size={15} />
               <span>{testingGullakPing ? 'Sending…' : 'Send Test Ping'}</span>
+            </button>
+
+            <button
+              id="test-gullak-deposit-btn"
+              type="button"
+              onClick={handleTestGullakDeposit}
+              disabled={testingGullakDeposit || loadingGullakSettings}
+              className="btn-secondary"
+            >
+              <Send size={15} />
+              <span>
+                {testingGullakDeposit ? 'Sending…' : 'Send Test Deposit Notification'}
+              </span>
             </button>
           </div>
         </form>
